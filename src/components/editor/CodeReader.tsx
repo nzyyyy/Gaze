@@ -56,6 +56,7 @@ import {
   useSemanticAvailability,
 } from "../../plugins/runtime";
 import { EditorProblems, type EditorProblem } from "./EditorProblems";
+import { ImageViewer, isImageFile } from "../image/ImageViewer";
 import { EditorContextMenu } from "./EditorContextMenu";
 import type { MenuTarget } from "../common/ContextMenu";
 import { Select } from "../common/Select";
@@ -81,7 +82,9 @@ import { errorMessage } from "../../lib/utils";
 const MARKDOWN_PREVIEW_DELAY_MS = 120;
 
 const EditorChangePopover = lazy(() =>
-  import("../../git/diff/EditorDiff").then(({ EditorChangePopover }) => ({ default: EditorChangePopover })),
+  import("../../git/diff/EditorDiff").then(({ EditorChangePopover }) => ({
+    default: EditorChangePopover,
+  })),
 );
 const MarkdownPreview = lazy(() =>
   import("../markdown/MarkdownPreview").catch(() => ({
@@ -868,6 +871,17 @@ export function CodeReader({
   }
 
   if (loaded.content.kind === "binary") {
+    if (isImageFile(tab.name)) {
+      return (
+        <ImageViewer
+          projectId={tab.projectId}
+          path={tab.path}
+          name={tab.name}
+          size={loaded.content.size}
+          reloadToken={reloadToken}
+        />
+      );
+    }
     return (
       <div className="reader-state">
         <FileQuestion size={30} />

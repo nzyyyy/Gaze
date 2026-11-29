@@ -19,10 +19,15 @@ pub struct MarkdownLink {
 }
 
 #[derive(Debug)]
-pub struct ImageRequest {
-    pub project_id: String,
-    pub document_path: String,
-    pub src: String,
+pub enum ImageRequest {
+    /// Markdown 预览内的图片引用，按文档位置解析并限制在项目根内。
+    Markdown {
+        project_id: String,
+        document_path: String,
+        src: String,
+    },
+    /// 图片查看器直接打开的文件，同样按项目根解析（含 external 虚拟项目）。
+    File { project_id: String, path: String },
 }
 
 #[derive(Debug)]
@@ -40,21 +45,30 @@ pub fn parse_image_request(uri: &str) -> GazeResult<ImageRequest> {
     let mut project_id = None;
     let mut document_path = None;
     let mut src = None;
+    let mut path = None;
     for (key, value) in url.query_pairs() {
         let slot = match key.as_ref() {
             "projectId" => &mut project_id,
             "documentPath" => &mut document_path,
             "src" => &mut src,
+            "path" => &mut path,
             _ => return Err(GazeError::InvalidPath("图片资源请求无效。".into())),
         };
         if slot.replace(value.into_owned()).is_some() {
             return Err(GazeError::InvalidPath("图片资源请求无效。".into()));
         }
     }
-    Ok(ImageRequest {
-        project_id: project_id
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| GazeError::InvalidPath("图片资源请求无效。".into()))?,
+    let project_id = project_id
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| GazeError::InvalidPath("图片资源请求无效。".into()))?;
+    if let Some(path) = path.filter(|value| !value.is_empty()) {
+        if document_path.is_some() || src.is_some() {
+            return Err(GazeError::InvalidPath("图片资源请求无效。".into()));
+        }
+        return Ok(ImageRequest::File { project_id, path });
+    }
+    Ok(ImageRequest::Markdown {
+        project_id,
         document_path: document_path
             .filter(|value| !value.is_empty())
             .ok_or_else(|| GazeError::InvalidPath("图片资源请求无效。".into()))?,
@@ -105,22 +119,26 @@ pub fn resolve_link(
     })
 }
 
-pub fn read_image(project: &Project, document_path: &str, src: &str) -> GazeResult<ImageData> {
-    let link = resolve_link(project, document_path, src)?;
-    let path = resolve_within_root(Path::new(&project.root), &link.path)?;
+fn image_mime(path: &Path) -> GazeResult<&'static str> {
     let extension = path
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mime = match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        _ => return Err(GazeError::Unsupported("不支持的图片类型。".into())),
-    };
+    match extension.as_str() {
+        "png" => Ok("image/png"),
+        "jpg" | "jpeg" => Ok("image/jpeg"),
+        "gif" => Ok("image/gif"),
+        "webp" => Ok("image/webp"),
+        "svg" => Ok("image/svg+xml"),
+        "ico" => Ok("image/x-icon"),
+        "bmp" => Ok("image/bmp"),
+        _ => Err(GazeError::Unsupported("不支持的图片类型。".into())),
+    }
+}
+
+fn read_image_bytes(path: &Path) -> GazeResult<ImageData> {
+    let mime = image_mime(path)?;
     let file = File::open(path)?;
     if file.metadata()?.len() > MAX_FILE_BYTES {
         return Err(GazeError::TooLarge("图片超过 20 MiB 读取上限。".into()));
@@ -131,6 +149,21 @@ pub fn read_image(project: &Project, document_path: &str, src: &str) -> GazeResu
         return Err(GazeError::TooLarge("图片超过 20 MiB 读取上限。".into()));
     }
     Ok(ImageData { mime, bytes })
+}
+
+/// 图片查看器读取项目内（含 external 虚拟项目根）的图片文件。
+pub fn read_project_image(project: &Project, path: &str) -> GazeResult<ImageData> {
+    let resolved = resolve_within_root(Path::new(&project.root), path)?;
+    if !resolved.is_file() {
+        return Err(GazeError::InvalidPath("图片目标不是文件。".into()));
+    }
+    read_image_bytes(&resolved)
+}
+
+pub fn read_image(project: &Project, document_path: &str, src: &str) -> GazeResult<ImageData> {
+    let link = resolve_link(project, document_path, src)?;
+    let path = resolve_within_root(Path::new(&project.root), &link.path)?;
+    read_image_bytes(&path)
 }
 
 pub fn external_url(value: &str) -> GazeResult<url::Url> {
@@ -170,9 +203,17 @@ mod tests {
             "gaze-image://localhost/?projectId=p%201&documentPath=docs%2FREADME.md&src=..%2Fimages%2F%E4%B8%AD%E6%96%87+%2B+name.png%3Fraw%3D1%23preview",
         )
         .unwrap();
-        assert_eq!(request.project_id, "p 1");
-        assert_eq!(request.document_path, "docs/README.md");
-        assert_eq!(request.src, "../images/中文 + name.png?raw=1#preview");
+        let ImageRequest::Markdown {
+            project_id,
+            document_path,
+            src,
+        } = request
+        else {
+            panic!("expected markdown image request");
+        };
+        assert_eq!(project_id, "p 1");
+        assert_eq!(document_path, "docs/README.md");
+        assert_eq!(src, "../images/中文 + name.png?raw=1#preview");
         for uri in [
             "gaze-image://localhost/",
             "gaze-image://localhost/other?projectId=p&documentPath=docs%2FREADME.md&src=a.png",
@@ -181,6 +222,50 @@ mod tests {
         ] {
             assert!(parse_image_request(uri).is_err(), "{uri}");
         }
+    }
+
+    #[test]
+    fn parses_viewer_image_protocol_requests() {
+        let request = parse_image_request(
+            "gaze-image://localhost/?projectId=external%3Atemp&path=images%2F%E4%B8%AD%E6%96%87.png",
+        )
+        .unwrap();
+        let ImageRequest::File { project_id, path } = request else {
+            panic!("expected viewer image request");
+        };
+        assert_eq!(project_id, "external:temp");
+        assert_eq!(path, "images/中文.png");
+        for uri in [
+            "gaze-image://localhost/?path=a.png",
+            "gaze-image://localhost/?projectId=p",
+            "gaze-image://localhost/?projectId=p&path=",
+            "gaze-image://localhost/?projectId=p&path=a.png&src=b.png",
+            "gaze-image://localhost/?projectId=p&path=a.png&documentPath=docs%2FREADME.md",
+            "gaze-image://localhost/?projectId=p&path=a.png&path=b.png",
+        ] {
+            assert!(parse_image_request(uri).is_err(), "{uri}");
+        }
+    }
+
+    #[test]
+    fn reads_viewer_images_within_the_project_root() {
+        let (_directory, project) = fixture();
+        for (extension, mime) in [("ico", "image/x-icon"), ("bmp", "image/bmp")] {
+            fs::write(
+                Path::new(&project.root).join(format!("icon.{extension}")),
+                b"image",
+            )
+            .unwrap();
+            let image = read_project_image(&project, &format!("icon.{extension}")).unwrap();
+            assert_eq!(image.mime, mime);
+            assert_eq!(image.bytes, b"image");
+        }
+        assert!(read_project_image(&project, "../outside.png").is_err());
+        assert!(read_project_image(&project, "docs").is_err());
+        assert!(matches!(
+            read_project_image(&project, "root.md"),
+            Err(GazeError::Unsupported(_))
+        ));
     }
 
     #[test]

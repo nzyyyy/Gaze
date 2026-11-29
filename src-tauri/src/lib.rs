@@ -296,18 +296,28 @@ async fn read_protocol_markdown_image(
     app: &AppHandle,
     uri: &str,
 ) -> GazeResult<markdown::ImageData> {
-    let markdown::ImageRequest {
-        project_id,
-        document_path,
-        src,
-    } = markdown::parse_image_request(uri)?;
-    let project = app
-        .state::<AppState>()
-        .file_project(&project_id, &document_path)
-        .await?;
-    tokio::task::spawn_blocking(move || markdown::read_image(&project, &document_path, &src))
-        .await
-        .map_err(GazeError::Join)?
+    let request = markdown::parse_image_request(uri)?;
+    let state = app.state::<AppState>();
+    match request {
+        markdown::ImageRequest::Markdown {
+            project_id,
+            document_path,
+            src,
+        } => {
+            let project = state.file_project(&project_id, &document_path).await?;
+            tokio::task::spawn_blocking(move || {
+                markdown::read_image(&project, &document_path, &src)
+            })
+            .await
+            .map_err(GazeError::Join)?
+        }
+        markdown::ImageRequest::File { project_id, path } => {
+            let project = state.file_project(&project_id, &path).await?;
+            tokio::task::spawn_blocking(move || markdown::read_project_image(&project, &path))
+                .await
+                .map_err(GazeError::Join)?
+        }
+    }
 }
 
 fn markdown_image_response(

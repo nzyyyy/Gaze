@@ -30,6 +30,11 @@ const gitApiMock = vi.hoisted(() => ({
 
 vi.mock("../../lib/platform/api", () => ({ api: apiMock }));
 vi.mock("../../git/api", () => ({ gitApi: gitApiMock }));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  convertFileSrc: (filePath: string, protocol = "asset") =>
+    `${protocol}://localhost/${encodeURIComponent(filePath)}`,
+}));
 vi.mock("../../plugins/ai-completion-api", () => ({
   aiCompletionApi: {
     requestAiCompletion: apiMock.requestAiCompletion,
@@ -105,6 +110,7 @@ function renderReader(
     content?: string;
     lineEnding?: "lf" | "crlf";
     filename?: string;
+    binary?: boolean;
     mode?: TextFile["mode"];
     active?: boolean;
     initialView?: { line: number; character: number; scrollTop: number };
@@ -122,12 +128,20 @@ function renderReader(
   const ref = createRef<CodeReaderHandle>();
   apiMock.readRecovery.mockResolvedValue(overrides.recovery ?? null);
   apiMock.readFile.mockResolvedValue(
-    textFile(overrides.content ?? "const value = 1;\n", {
-      editable: overrides.editable ?? true,
-      editBlockedReason: overrides.reason ?? null,
-      lineEnding: overrides.lineEnding ?? "lf",
-      mode: overrides.mode ?? "normal",
-    }),
+    overrides.binary
+      ? {
+          kind: "binary",
+          projectId: "p1",
+          path: overrides.filename ?? tab.path,
+          fingerprint: { size: 2048, modifiedNs: "1" },
+          size: 2048,
+        }
+      : textFile(overrides.content ?? "const value = 1;\n", {
+          editable: overrides.editable ?? true,
+          editBlockedReason: overrides.reason ?? null,
+          lineEnding: overrides.lineEnding ?? "lf",
+          mode: overrides.mode ?? "normal",
+        }),
   );
   const props = {
     ref,
@@ -166,6 +180,19 @@ async function editorContent(): Promise<HTMLElement> {
   await waitFor(() => expect(document.querySelector(".cm-content")).not.toBeNull());
   return document.querySelector(".cm-content") as HTMLElement;
 }
+
+it("opens binary images in the image viewer", async () => {
+  renderReader({ filename: "logo.png", binary: true });
+  expect(await screen.findByRole("toolbar", { name: "图片查看" })).toBeInTheDocument();
+  expect(document.querySelector(".image-viewer-image")).not.toBeNull();
+  expect(screen.queryByText("二进制文件")).not.toBeInTheDocument();
+});
+
+it("keeps the binary notice for non-image binary files", async () => {
+  renderReader({ filename: "archive.zip", binary: true });
+  expect(await screen.findByText("二进制文件")).toBeInTheDocument();
+  expect(screen.queryByRole("toolbar", { name: "图片查看" })).not.toBeInTheDocument();
+});
 
 async function clickGitMarker(view: EditorView, kind: "added" | "deleted", line: number) {
   const marker = await waitFor(() => {
