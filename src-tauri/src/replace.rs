@@ -937,6 +937,8 @@ fn apply_one(
     )
 }
 
+// Tauri command 的参数名即 IPC 字段，不能为减少参数个数而合并。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub(crate) async fn apply_replace(
     query: String,

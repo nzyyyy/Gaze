@@ -106,12 +106,12 @@ impl LspSession {
         }
         let uri = Url::from_file_path(Path::new(&self.project.root).join(path))
             .map_err(|_| GazeError::InvalidPath("无法将文件路径转换为 LSP URI。".to_string()))?;
-        if !self
+        if self
             .documents
             .lock()
             .await
             .get(uri.as_str())
-            .is_some_and(|doc| doc.text.as_str() == content)
+            .is_none_or(|doc| doc.text.as_str() != content)
         {
             return Ok(None);
         }

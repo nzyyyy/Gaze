@@ -69,6 +69,8 @@ pub(crate) async fn search_symbols(
     symbols.search(cache, project, query).await
 }
 
+// 命令层的服务上下文与定位参数保持扁平，打包只会增加间接层。
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn find_definitions(
     app: AppHandle,
     cache: &Cache,
