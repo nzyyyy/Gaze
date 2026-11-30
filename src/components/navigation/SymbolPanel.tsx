@@ -131,7 +131,9 @@ export function SymbolPanel({
   return (
     <div className="symbol-panel">
       <div className="pane-heading">
-        <span data-tooltip={t("符号")}>{t("符号")}</span>
+        <span data-tooltip={t("符号")} data-tooltip-overflow="">
+          {t("符号")}
+        </span>
         <button
           className="icon-button"
           onClick={onFindImplementations}
@@ -173,7 +175,9 @@ export function SymbolPanel({
       ) : (
         <>
           <div className="symbol-section-heading">
-            <span data-tooltip={t("当前文件大纲")}>{t("当前文件大纲")}</span>
+            <span data-tooltip={t("当前文件大纲")} data-tooltip-overflow="">
+              {t("当前文件大纲")}
+            </span>
             {outline && (
               <span className={`source-badge ${outline.source}`}>
                 {outline.source === "lsp" ? t("LSP 精确") : t("ctags 文本")}

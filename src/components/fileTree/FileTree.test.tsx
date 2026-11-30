@@ -742,6 +742,9 @@ describe("FileTree operations", () => {
         "git-modified",
       ),
     );
+    const readme = screen.getByRole("button", { name: "readme.md" });
+    expect(readme).toHaveAttribute("data-tooltip", "readme.md · 已修改（已暂存）");
+    expect(readme).not.toHaveAttribute("data-tooltip-overflow");
     expect(screen.getByText("new.ts").closest('[role="treeitem"]')).toHaveClass("git-untracked");
     expect(screen.getByText("edit.ts").closest('[role="treeitem"]')).toHaveClass("git-modified");
     expect(screen.getByText("conflict.ts").closest('[role="treeitem"]')).toHaveClass(
@@ -773,13 +776,18 @@ describe("FileTree operations", () => {
     await waitFor(() =>
       expect(document.querySelectorAll('[role="treeitem"][class*="git-"]')).toHaveLength(0),
     );
+    expect(readme).toHaveAttribute("data-tooltip-overflow", ".tree-text");
+    const nestedFile = screen.getByRole("button", { name: "edit.ts" });
+    expect(nestedFile).toHaveAttribute("data-tooltip", "src/edit.ts");
+    expect(nestedFile).not.toHaveAttribute("data-tooltip-overflow");
     expect(screen.queryByRole("img", { name: /Git：/ })).not.toBeInTheDocument();
   });
 
   it("creates inside a collapsed folder, expands its parent and refreshes the listing", async () => {
     const { user, onFileOperation } = setup();
     const trigger = await screen.findByRole("button", { name: "src 的更多操作" });
-    fireEvent.contextMenu(trigger.closest('[role="treeitem"]')!);
+    fireEvent.contextMenu(trigger.closest('[role="treeitem"]')!, { button: 2 });
+    expect(screen.getByRole("menu")).toHaveFocus();
     await user.click(screen.getByRole("menuitem", { name: "新建文件" }));
     const created = entry("src/new.ts");
     onFileOperation.mockImplementation(async () => {

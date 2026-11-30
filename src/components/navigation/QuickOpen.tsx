@@ -320,7 +320,8 @@ export function QuickOpen({
                     style={{ transform: `translateY(${row.start}px)` }}
                     role="option"
                     aria-selected={activeIndex === row.index}
-                    title={detail ?? undefined}
+                    data-tooltip={detail ?? undefined}
+                    data-tooltip-overflow=".palette-path"
                     onMouseEnter={() => setSelected(row.index)}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => choose(item)}

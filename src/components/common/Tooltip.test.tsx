@@ -32,6 +32,56 @@ it("shows a themed tooltip after a delay without a native title or resetting on 
   expect(screen.getByRole("tooltip")).toHaveClass("app-tooltip");
 });
 
+it("shows repeated text only when its label is clipped, for hover and focus", () => {
+  const textBounds = vi.spyOn(Range.prototype, "getBoundingClientRect");
+  textBounds.mockReturnValue(new DOMRect(10, 0, 80, 18));
+  render(
+    <>
+      <Tooltip />
+      <button
+        data-tooltip="checklist.md"
+        data-tooltip-overflow="span"
+        style={{ overflowX: "hidden", textOverflow: "ellipsis", padding: "0 10px" }}
+      >
+        <span>checklist.md</span>
+      </button>
+    </>,
+  );
+  const button = screen.getByRole("button");
+  vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 20));
+  vi.spyOn(button, "clientWidth", "get").mockReturnValue(100);
+
+  fireEvent.pointerOver(button);
+  advance();
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  expect(button).not.toHaveAttribute("aria-describedby");
+
+  textBounds.mockReturnValue(new DOMRect(10, 0, 86, 18));
+  fireEvent.focusIn(button);
+  advance(0);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("checklist.md");
+});
+
+it("shows a repeated label when its scrolling container cuts off the text", () => {
+  vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 0, 80, 18));
+  render(
+    <>
+      <Tooltip />
+      <div role="tablist" style={{ overflowX: "auto" }}>
+        <button role="tab" data-tooltip="Terminal" data-tooltip-overflow="">
+          Terminal
+        </button>
+      </div>
+    </>,
+  );
+  const strip = screen.getByRole("tablist");
+  vi.spyOn(strip, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 100, 24));
+  vi.spyOn(strip, "clientWidth", "get").mockReturnValue(100);
+  fireEvent.pointerOver(screen.getByRole("tab"));
+  advance();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Terminal");
+});
+
 it("cancels a pending tooltip when the pointer leaves", () => {
   const button = setup();
   fireEvent.pointerOver(button);

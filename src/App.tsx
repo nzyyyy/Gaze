@@ -2258,6 +2258,7 @@ export default function App() {
               role="status"
               aria-label={t("当前 Git 分支")}
               data-tooltip={currentBranch}
+              data-tooltip-overflow="span"
               data-tauri-drag-region
             >
               <GitBranch size={12} aria-hidden />
@@ -2269,11 +2270,6 @@ export default function App() {
           className="quick-open-trigger"
           onClick={() => setQuickOpen(true)}
           aria-label={
-            shortcutBindings["quick-open"]
-              ? t("快速打开文件（{0}）", shortcutLabel(shortcutBindings["quick-open"]))
-              : t("快速打开")
-          }
-          data-tooltip={
             shortcutBindings["quick-open"]
               ? t("快速打开文件（{0}）", shortcutLabel(shortcutBindings["quick-open"]))
               : t("快速打开")

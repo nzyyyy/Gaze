@@ -202,6 +202,7 @@ export function HistoryCanvas({
               <div
                 className="graph-subject"
                 data-tooltip={[commit.subject, ...commit.refs].join("\n")}
+                data-tooltip-overflow="strong, .ref-label"
               >
                 <strong>{commit.subject}</strong>
                 {commit.refs.map((reference) => (
@@ -213,7 +214,9 @@ export function HistoryCanvas({
                   </span>
                 ))}
               </div>
-              <span data-tooltip={commit.author}>{commit.author}</span>
+              <span data-tooltip={commit.author} data-tooltip-overflow="">
+                {commit.author}
+              </span>
               <time dateTime={commit.authoredAt}>
                 {dateFormatter.format(new Date(commit.authoredAt))}
               </time>
@@ -311,7 +314,7 @@ export function HistoryPane({
                 label={t("historyBranch")}
                 glyph={
                   <>
-                    <span data-tooltip={branchRef ?? t("allBranches")}>
+                    <span data-tooltip={branchRef ?? undefined}>
                       {branches.find(
                         (branch) =>
                           `refs/${branch.remote ? "remotes" : "heads"}/${branch.name}` ===
@@ -347,6 +350,7 @@ export function HistoryPane({
                           <button
                             key={reference}
                             data-tooltip={branch.name}
+                            data-tooltip-overflow=""
                             aria-label={
                               branch.current
                                 ? `${branch.name} (${t("checkedOutBranch")})`

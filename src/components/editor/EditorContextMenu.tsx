@@ -113,7 +113,7 @@ export function EditorContextMenu({
       disabled={writes && !editable()}
       onClick={() => run(action, writes)}
     >
-      <span>{label}</span>
+      <span data-menu-label="">{label}</span>
       {checked && (
         <span aria-hidden="true" className="editor-menu-check">
           ✓

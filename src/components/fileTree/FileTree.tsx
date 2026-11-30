@@ -27,6 +27,7 @@ import { matchShortcut, type ShortcutBindings } from "../../lib/shortcuts";
 import type { DirEntry, PasteResult, Project, TreeRefresh } from "../../lib/types";
 import { basename, errorMessage } from "../../lib/utils";
 import { parentPath } from "../../lib/utils";
+import type { MenuTarget } from "../common/ContextMenu";
 import { FileIcon } from "../common/FileIcon";
 import {
   FileOperationDialog,
@@ -492,7 +493,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
     else if (node?.kind === "file" && node.entry) onOpenFile(node.project, node.entry);
   };
 
-  const openMenu = (node: FlatNode, trigger: HTMLElement, x: number, y: number) => {
+  const openMenu = (node: FlatNode, target: MenuTarget) => {
     const entries =
       node.entry && selectedKeys.has(node.key)
         ? selectedNodes
@@ -502,13 +503,13 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
           ? [node.entry]
           : [];
     if (!selectedKeys.has(node.key)) selectNode(node, {}, false);
-    setMenu({ project: node.project, entry: node.entry, entries, trigger, x, y });
+    setMenu({ ...target, project: node.project, entry: node.entry, entries });
   };
   const contextMenu = (node: FlatNode) => (event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault();
     const trigger =
       event.currentTarget.querySelector<HTMLElement>(".tree-action") ?? event.currentTarget;
-    openMenu(node, trigger, event.clientX, event.clientY);
+    openMenu(node, { trigger, x: event.clientX, y: event.clientY });
   };
   const moreButton = (node: FlatNode) => (
     <button
@@ -517,7 +518,12 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
       aria-haspopup="menu"
       onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        openMenu(node, event.currentTarget, rect.left, rect.bottom);
+        openMenu(node, {
+          trigger: event.currentTarget,
+          x: rect.left,
+          y: rect.bottom,
+          focusFirstItem: true,
+        });
       }}
     >
       <MoreHorizontal size={14} />
@@ -694,6 +700,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
           data-tooltip={
             t("项目") + (selectedNodes.length > 1 ? t(" · 已选 {0} 项", selectedNodes.length) : "")
           }
+          data-tooltip-overflow=""
         >
           {t("项目")}
           {selectedNodes.length > 1 ? t(" · 已选 {0} 项", selectedNodes.length) : ""}
@@ -842,7 +849,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
                 return (
                   <div className="tree-row tree-message tree-error" key={node.key} style={style}>
                     <AlertCircle size={13} />
-                    <span data-tooltip={node.message}>{node.message}</span>
+                    <span data-tooltip={node.message} data-tooltip-overflow="">
+                      {node.message}
+                    </span>
                   </div>
                 );
               }
@@ -891,6 +900,11 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
                       className="tree-label"
                       onClick={() => toggleDirectory(node.project, entry)}
                       data-tooltip={`${entry.isSymlink ? t("不展开符号链接目录") : entry.path}${gitStatus ? ` · ${gitStatus.label}` : ""}`}
+                      data-tooltip-overflow={
+                        !entry.isSymlink && !gitStatus && entry.path === entry.name
+                          ? ".tree-text"
+                          : undefined
+                      }
                     >
                       {entry.isSymlink ? (
                         <Link2 size={15} />
@@ -932,6 +946,9 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
                     className="tree-label"
                     onClick={() => onOpenFile(node.project, entry)}
                     data-tooltip={`${entry.path}${gitStatus ? ` · ${gitStatus.label}` : ""}`}
+                    data-tooltip-overflow={
+                      !gitStatus && entry.path === entry.name ? ".tree-text" : undefined
+                    }
                   >
                     {entry.isSymlink ? <Link2 size={15} /> : <FileIcon name={entry.name} />}
                     <span className="tree-text">{entry.name}</span>

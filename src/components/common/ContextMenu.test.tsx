@@ -35,6 +35,8 @@ it("fits its measured size inside the viewport and skips disabled items", async 
   expect(menu.style.top).toBe(`${window.innerHeight - 368}px`);
   const first = screen.getByRole("menuitem", { name: "第一项" });
   const last = screen.getByRole("menuitem", { name: "最后一项" });
+  expect(menu).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
   expect(first).toHaveFocus();
   await user.keyboard("{ArrowDown}");
   expect(last).toHaveFocus();
@@ -58,19 +60,29 @@ it("keeps full menu labels available after the language changes", () => {
   const onClose = vi.fn();
   const { rerender } = render(
     <ContextMenu target={target} label="标签页操作" onClose={onClose}>
-      <button role="menuitem">关闭右侧</button>
+      <button role="menuitem" aria-label="关闭右侧">
+        <span data-menu-label="">关闭右侧</span>
+        <kbd>⌘W</kbd>
+      </button>
     </ContextMenu>,
   );
   expect(screen.getByRole("menuitem")).toHaveAttribute("data-tooltip", "关闭右侧");
+  expect(screen.getByRole("menuitem")).toHaveAttribute(
+    "data-tooltip-overflow",
+    "[data-menu-label]",
+  );
   rerender(
     <ContextMenu target={target} label="Tab actions" onClose={onClose}>
-      <button role="menuitem">Close to the Right</button>
+      <button role="menuitem" aria-label="Close to the Right">
+        Close
+      </button>
     </ContextMenu>,
   );
   expect(screen.getByRole("menuitem", { name: "Close to the Right" })).toHaveAttribute(
     "data-tooltip",
     "Close to the Right",
   );
+  expect(screen.getByRole("menuitem")).not.toHaveAttribute("data-tooltip-overflow");
 });
 
 it("dismisses on an outside pointer or window resize", () => {

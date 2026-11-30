@@ -1,6 +1,55 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+function isTextClipped(label: HTMLElement) {
+  // Text bounds expose clipping by both the label itself and its scrolling ancestors.
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  const text = range.getBoundingClientRect();
+  const tolerance = 1;
+  if (
+    text.left < -tolerance ||
+    text.top < -tolerance ||
+    text.right > window.innerWidth + tolerance ||
+    text.bottom > window.innerHeight + tolerance
+  )
+    return true;
+
+  for (let element: HTMLElement | null = label; element; element = element.parentElement) {
+    const style = getComputedStyle(element);
+    const clipX = style.overflowX && style.overflowX !== "visible";
+    const clipY = style.overflowY && style.overflowY !== "visible";
+    if (clipX || clipY) {
+      const bounds = element.getBoundingClientRect();
+      const left = bounds.left + element.clientLeft;
+      const top = bounds.top + element.clientTop;
+      const right = left + element.clientWidth;
+      const bottom = top + element.clientHeight;
+      const ellipsis = style.textOverflow === "ellipsis";
+      const paddingLeft = ellipsis ? parseFloat(style.paddingLeft) || 0 : 0;
+      const paddingRight = ellipsis ? parseFloat(style.paddingRight) || 0 : 0;
+      if (
+        clipX &&
+        (text.left < left + paddingLeft - tolerance ||
+          text.right > right - paddingRight + tolerance)
+      )
+        return true;
+      if (clipY && (text.top < top - tolerance || text.bottom > bottom + tolerance)) return true;
+    }
+    if (style.position === "fixed") break;
+  }
+  return false;
+}
+
+function tooltipText(target: HTMLElement) {
+  const { tooltip, tooltipOverflow } = target.dataset;
+  if (!tooltip || tooltipOverflow === undefined) return tooltip;
+  const labels = tooltipOverflow
+    ? [...target.querySelectorAll<HTMLElement>(tooltipOverflow)]
+    : [target];
+  if (labels.length === 0 || labels.some(isTextClipped)) return tooltip;
+}
+
 export function Tooltip() {
   const id = useId();
   const tipRef = useRef<HTMLDivElement>(null);
@@ -27,8 +76,9 @@ export function Tooltip() {
       shown = false;
       setCurrent(null);
       timer = window.setTimeout(() => {
-        const text = target.dataset.tooltip;
-        if (target.isConnected && !target.closest("[hidden], dialog:not([open])") && text) {
+        if (!target.isConnected || target.closest("[hidden], dialog:not([open])")) return hide();
+        const text = tooltipText(target);
+        if (text) {
           shown = true;
           setCurrent({ target, text });
         } else hide();

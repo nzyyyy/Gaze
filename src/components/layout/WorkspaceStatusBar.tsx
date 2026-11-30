@@ -97,7 +97,7 @@ export function WorkspaceStatusBar({
             className="status-terminal"
             onClick={onToggleTerminal}
             aria-pressed={terminalOpen}
-            data-tooltip={terminalLabel}
+            data-tooltip={terminalShortcut ? terminalLabel : undefined}
             aria-label={terminalLabel}
           >
             <Terminal size={12} />

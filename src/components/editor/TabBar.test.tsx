@@ -561,7 +561,10 @@ it("disables empty groups and closes the context tab", async () => {
       onNotice={vi.fn()}
     />,
   );
-  fireEvent.contextMenu(screen.getByRole("tab"));
+  fireEvent.contextMenu(screen.getByRole("tab"), { button: 2 });
+  expect(screen.getByRole("menu")).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "关闭" })).toHaveFocus();
   for (const name of ["关闭其他", "关闭右侧", "关闭左侧"]) {
     expect(screen.getByRole("menuitem", { name })).toBeDisabled();
   }

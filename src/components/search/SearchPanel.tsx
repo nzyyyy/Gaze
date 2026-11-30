@@ -258,7 +258,9 @@ export function SearchPanel({
   return (
     <div className="search-panel">
       <div className="pane-heading">
-        <span data-tooltip={t("全局搜索")}>{t("全局搜索")}</span>
+        <span data-tooltip={t("全局搜索")} data-tooltip-overflow="">
+          {t("全局搜索")}
+        </span>
         {state.received > 0 && <span className="pane-count">{state.results.length}</span>}
       </div>
       <div className="search-input-wrap">
@@ -511,9 +513,15 @@ export function SearchPanel({
             onOpen={openHit}
           />
           <div className="search-footer">
-            <span data-tooltip={statusLabel}>{statusLabel}</span>
+            <span data-tooltip={statusLabel} data-tooltip-overflow="">
+              {statusLabel}
+            </span>
             {state.truncated && (
-              <span className="search-truncated" data-tooltip={t("已达到结果上限")}>
+              <span
+                className="search-truncated"
+                data-tooltip={t("已达到结果上限")}
+                data-tooltip-overflow=""
+              >
                 {t("已达到结果上限")}
               </span>
             )}

@@ -321,7 +321,11 @@ export function BranchesPane({
                                   <span className="branch-date-missing">—</span>
                                 )}
                                 {branch.upstream && (
-                                  <span className="branch-upstream" data-tooltip={branch.upstream}>
+                                  <span
+                                    className="branch-upstream"
+                                    data-tooltip={branch.upstream}
+                                    data-tooltip-overflow=""
+                                  >
                                     · {branch.upstream}
                                   </span>
                                 )}

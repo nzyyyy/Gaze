@@ -27,24 +27,29 @@ export function ContextMenu({
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
-    const first =
-      target.focusFirstItem === false ? null : menu.querySelector("button:not(:disabled)");
-    (first instanceof HTMLElement ? first : menu).focus({ preventScroll: true });
-    return () => {
-      if (target.trigger.isConnected) target.trigger.focus();
-    };
-  }, [target]);
-  useLayoutEffect(() => {
-    const menu = menuRef.current;
-    if (!menu) return;
     for (const button of menu.querySelectorAll("button")) {
-      button.dataset.tooltip =
-        button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
+      const label = button.querySelector("[data-menu-label]");
+      const text = (label ?? button).textContent?.trim() ?? "";
+      button.dataset.tooltip = button.getAttribute("aria-label") ?? text;
+      if (button.dataset.tooltip === text)
+        button.dataset.tooltipOverflow = label ? "[data-menu-label]" : "";
+      else delete button.dataset.tooltipOverflow;
     }
     const { width, height } = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(target.x, window.innerWidth - width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(target.y, window.innerHeight - height - 8))}px`;
   });
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const first = target.focusFirstItem
+      ? menu.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      : null;
+    (first ?? menu).focus({ preventScroll: true });
+    return () => {
+      if (target.trigger.isConnected) target.trigger.focus();
+    };
+  }, [target]);
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) onClose();

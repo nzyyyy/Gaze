@@ -36,6 +36,9 @@
   opacity: 0.45;
   cursor: default;
 }
+.file-tree-menu:focus {
+  outline: none;
+}
 .file-tree-menu button:focus {
   background: var(--hover);
   outline: none;

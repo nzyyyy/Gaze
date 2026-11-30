@@ -126,6 +126,8 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .tree-label > svg,
@@ -147,8 +149,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  -webkit-user-select: none;
-  user-select: none;
 }
 
 .tree-row.git-modified {

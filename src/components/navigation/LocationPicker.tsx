@@ -107,7 +107,7 @@ export function LocationPicker({
             {title}
           </span>
           {first?.name && (
-            <code className="location-symbol" title={first.name}>
+            <code className="location-symbol" data-tooltip={first.name} data-tooltip-overflow="">
               {first.name}
             </code>
           )}

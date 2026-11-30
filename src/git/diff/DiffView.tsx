@@ -382,7 +382,9 @@ export function DiffView({
     <div className="diff-view">
       <header className="canvas-header">
         <button onClick={onBack}>← {t("back")}</button>
-        <strong data-tooltip={diff.path}>{diff.path}</strong>
+        <strong data-tooltip={diff.path} data-tooltip-overflow="">
+          {diff.path}
+        </strong>
         {fileActions && (
           <div className="file-actions">
             <button onClick={() => onFileHistory?.(diff.path)}>{t("fileHistory")}</button>
@@ -393,7 +395,6 @@ export function DiffView({
           <button
             className="diff-whitespace-toggle"
             aria-pressed={ignoreWhitespace}
-            data-tooltip={t("ignoreWhitespace")}
             onClick={onToggleWhitespace}
           >
             {t("ignoreWhitespace")}

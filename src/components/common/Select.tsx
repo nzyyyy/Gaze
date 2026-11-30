@@ -108,6 +108,9 @@ export function Select<T extends string>({
         role="option"
         ref={active === index ? activeRef : undefined}
         data-tooltip={option.description ?? option.label}
+        data-tooltip-overflow={
+          option.description ? ".app-select-option-description" : ".app-select-option-text > span"
+        }
         aria-label={option.description ? `${option.label}, ${option.description}` : undefined}
         aria-selected={value === option.value}
         className={active === index ? "is-active" : undefined}

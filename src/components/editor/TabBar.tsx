@@ -496,6 +496,7 @@ export function TabBar({
                 tabIndex={comparison.active ? 0 : -1}
                 aria-selected={comparison.active}
                 data-tooltip={comparison.name}
+                data-tooltip-overflow=".tab-name"
                 onClick={comparison.onActivate}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && comparison.active) {

@@ -125,7 +125,8 @@ export function ReferencePanel({
                     className="reference-file"
                     key={virtualRow.key}
                     style={style}
-                    title={row.heading}
+                    data-tooltip={row.heading}
+                    data-tooltip-overflow=":scope > span"
                   >
                     <FileIcon name={row.path} size={14} />
                     <span>{row.heading}</span>

@@ -202,6 +202,7 @@ export function TerminalPanel({
                   aria-selected={tab.id === activeId}
                   onClick={() => setSelectedId(tab.id)}
                   data-tooltip={tab.exited ? t("{0}（进程已退出）", title) : title}
+                  data-tooltip-overflow=":scope > span"
                 >
                   <TerminalIcon size={14} />
                   <span>{title}</span>

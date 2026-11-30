@@ -442,7 +442,7 @@ export function EditorComparison({
     >
       <header className="editor-diff-toolbar">
         <div className="editor-diff-title">
-          <strong data-tooltip={path}>{path}</strong>
+          <strong>{path}</strong>
           <span aria-live="polite">{t("{0} / {1} 处改动", selected + 1, blocks.length)}</span>
         </div>
         <div className="editor-diff-actions">
