@@ -1,14 +1,12 @@
 import { t as tr, useLanguage } from "../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { GitBranch } from "lucide-react";
 import { EditorSplitResizer } from "../components/layout/EditorSplitResizer";
 import type { Project } from "../lib/types";
-import { api, type FileChange, type GitContext, type RepositorySummary } from "./api";
+import { api, type FileChange } from "./api";
 import { ConflictEditor } from "./ConflictEditor";
 import { BranchComparisonView, DiffView } from "./diff/DiffView";
 import { I18nProvider } from "./i18n";
-import { GitProjectList } from "./components/GitProjectList";
 import { GitBusyContext } from "./components/OperationButton";
 import { MemoBranchesPane } from "./components/BranchesPane";
 import { MemoChangesOverview, MemoChangesPane } from "./components/ChangesPane";
@@ -23,19 +21,17 @@ import { MemoStashesPane } from "./components/StashesPane";
 import { ConfirmDialog, FormDialog } from "./components/dialogs";
 import { useHistory } from "./hooks/useHistory";
 import { useFileInspection } from "./hooks/useFileInspection";
+import { type GitRepositories, useGitProject } from "./hooks/useGitRepositories";
 import { useGitOperations } from "./hooks/useGitOperations";
 import { useWorkingTree } from "./hooks/useWorkingTree";
 import type { PrepareGitOperation } from "./editorOperations";
-import { errorMessage, shortOid, type DialogSpec, type Tab } from "./types";
+import { shortOid, type DialogSpec, type Tab } from "./types";
 import "./styles.css";
 
 interface Props {
   project: Project | null;
-  projects: Project[];
-  sidebarContainer: HTMLElement | null;
-  onSelectProject: (project: Project) => void;
+  git: GitRepositories;
   active: boolean;
-  preload?: boolean;
   prepareOperation: PrepareGitOperation;
   onOpenFile: (root: string, path: string) => void;
   onOpenTerminal?: () => void;
@@ -44,42 +40,31 @@ interface Props {
 
 export default function GitWorkspace({
   project,
-  projects,
-  sidebarContainer,
-  onSelectProject,
+  git,
   active,
-  preload = false,
   prepareOperation,
   onOpenFile,
   onOpenTerminal,
   onNotice,
 }: Props) {
   const language = useLanguage();
-  const [context, setContext] = useState<{ projectId: string; root: string; value: GitContext }>();
-  const contextRequest = useRef<{ key: string; promise: Promise<GitContext> } | undefined>(
-    undefined,
-  );
-  const activationRefresh = useRef<{ id: number; pending: boolean } | undefined>(undefined);
-  const enabled = active || preload;
-  const [repositories, setRepositories] = useState<RepositorySummary[]>([]);
+  const { context, repository } = useGitProject(git, project);
+  const selectedId = context?.repositoryId;
+  const selected = repository?.summary;
+  const snapshot = repository?.snapshot;
+  const freshSnapshot = repository?.stale ? undefined : snapshot;
   const [tab, setTab] = useState<Tab>("changes");
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   const [dialog, setDialog] = useState<DialogSpec>();
   const [rebaseOnto, setRebaseOnto] = useState<string>();
-  const contextMatches = context?.projectId === project?.id && context?.root === project?.root;
-  const selectedId = contextMatches ? context?.value.repository?.id : undefined;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
-  const selected = repositories.find((repository) => repository.id === selectedId);
-  const setRepositoriesRef = useRef(setRepositories);
-  setRepositoriesRef.current = setRepositories;
   const reportError = useCallback((message: string) => setError(message), []);
   const workingTree = useWorkingTree({
     reportError,
     selectedIdRef,
     selectedId,
-    setRepositoriesRef,
+    ensureSnapshot: git.ensureRepository,
   });
   const inspection = useFileInspection({ reportError, selectedId, selectedIdRef });
   const closeDiff = workingTree.closeDiff;
@@ -89,26 +74,13 @@ export default function GitWorkspace({
     closeInspection();
   }, [closeDiff, closeInspection]);
   const history = useHistory({ reportError, selectedIdRef, selectedId, tab, onReset: reset });
-  const generation = useRef(0);
-  const setSnapshot = workingTree.setSnapshot;
-  const reloadOpenDiff = workingTree.reloadOpenDiff;
-  const refresh = useCallback(async () => {
-    const id = selectedIdRef.current;
-    if (!id) return;
-    const request = ++generation.current;
-    try {
-      const next = await api.refreshRepository(id);
-      if (request !== generation.current || selectedIdRef.current !== id) return;
-      setRepositories([next.summary]);
-      setSnapshot(next.snapshot ?? undefined);
-      if (next.summary.kind === "workTree" && !next.snapshot)
-        reportError(next.summary.error || tr("无法读取变更"));
-      await reloadOpenDiff(next.snapshot);
-    } catch (cause) {
-      if (request === generation.current && selectedIdRef.current === id)
-        reportError(errorMessage(cause));
-    }
-  }, [setSnapshot, reportError, reloadOpenDiff]);
+  const { reloadOpenDiff } = workingTree;
+  const refreshAfterOperation = useCallback(
+    async (id: number) => {
+      await git.ensureRepository(id);
+    },
+    [git],
+  );
   const diffPath = workingTree.diff?.path;
   const prepareWithPath: PrepareGitOperation = useCallback(
     (root, request) => prepareOperation(root, request, diffPath),
@@ -117,7 +89,7 @@ export default function GitWorkspace({
   const operations = useGitOperations(
     selected,
     prepareWithPath,
-    refresh,
+    refreshAfterOperation,
     active ? onNotice : undefined,
   );
   const { run } = operations;
@@ -132,68 +104,36 @@ export default function GitWorkspace({
   }, [active, operations.pending]);
 
   useEffect(() => {
-    if (!enabled || !project) return;
-    if (
-      contextMatches &&
-      (!active ||
-        (activationRefresh.current?.id === selectedId && activationRefresh.current?.pending))
-    )
-      return;
-    let cancelled = false;
     setError("");
-    const key = JSON.stringify([project.id, project.root, retry]);
-    if (contextRequest.current?.key !== key)
-      contextRequest.current = { key, promise: api.context(project.id) };
-    const request = contextRequest.current;
-    request.promise
-      .then((value) => {
-        if (cancelled) return;
-        setContext({ projectId: project.id, root: project.root, value });
-        setRepositories(value.repository ? [value.repository] : []);
-      })
-      .catch((cause) => {
-        if (!cancelled) reportError(errorMessage(cause));
-      })
-      .finally(() => {
-        if (contextRequest.current === request) contextRequest.current = undefined;
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project?.id, project?.root, active, enabled, retry, reportError]);
-
-  useEffect(() => {
-    generation.current++;
-    activationRefresh.current = undefined;
-    setSnapshot(undefined);
     reset();
     setDialog(undefined);
     setRebaseOnto(undefined);
-  }, [selectedId, reset, setSnapshot]);
+  }, [selectedId, reset]);
 
+  const openConflict = workingTree.conflict;
   useEffect(() => {
-    if (!enabled || !selectedId) return;
-    if (
-      activationRefresh.current?.id === selectedId &&
-      (!active || activationRefresh.current.pending)
-    )
-      return;
-    const request = { id: selectedId, pending: true };
-    activationRefresh.current = request;
-    void refresh().finally(() => {
-      request.pending = false;
-    });
-  }, [active, enabled, selectedId, refresh]);
-
-  useEffect(() => {
-    if (!active) return;
-    const stop = api.onRepositoryChange((id) => {
-      if (id === selectedIdRef.current) void refresh();
-    });
-    return () => {
-      void stop.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, [active, refresh]);
+    if (!active || !freshSnapshot) return;
+    if (openConflict && openConflict.snapshotId !== freshSnapshot.id) {
+      const file = freshSnapshot.files.find(
+        ({ path, conflict }) => path === openConflict.path && conflict,
+      );
+      if (file) void workingTree.openDiff(file);
+      else closeDiff();
+    } else if (
+      workingTree.diffSnapshotId != null &&
+      workingTree.diffSnapshotId !== freshSnapshot.id
+    ) {
+      void reloadOpenDiff(freshSnapshot);
+    }
+  }, [
+    active,
+    freshSnapshot,
+    openConflict,
+    workingTree.openDiff,
+    workingTree.diffSnapshotId,
+    closeDiff,
+    reloadOpenDiff,
+  ]);
 
   const openFile = useCallback(
     (path: string) => {
@@ -283,6 +223,7 @@ export default function GitWorkspace({
       <ConflictEditor
         key={conflict.id}
         document={conflict}
+        disabled={freshSnapshot?.id !== conflict.snapshotId}
         onBack={closeDiff}
         onResolve={(choices) =>
           void run(
@@ -305,10 +246,9 @@ export default function GitWorkspace({
       <DiffView
         diff={diff}
         companionDiff={companionDiff}
-        snapshotId={diffSnapshotId}
+        snapshotId={freshSnapshot?.id === diffSnapshotId ? diffSnapshotId : undefined}
         onBack={commitDetail ? workingTree.closeCommitFile : closeDiff}
         onRun={run}
-        onHunkSettled={workingTree.reloadOpenDiff}
         fileActions={workingTree.diffIsFile}
         onFileHistory={showFileHistory}
         onBlame={showBlame}
@@ -324,7 +264,7 @@ export default function GitWorkspace({
         onOpenFile={workingTree.openCommitFile}
       />
     ) : tab === "changes" ? (
-      <MemoChangesOverview repository={selected} snapshot={workingTree.snapshot} />
+      <MemoChangesOverview repository={selected} snapshot={snapshot} />
     ) : tab === "history" ? (
       <MemoHistoryCanvas
         commits={history.commits}
@@ -338,44 +278,39 @@ export default function GitWorkspace({
       </div>
     );
 
-  const sidebar = (
-    <section
-      className="gaze-git-workspace git-sidebar-workspace"
-      aria-label={tr("Git 管理列表")}
-      hidden={!active}
-    >
-      <GitProjectList
-        projects={projects}
-        selectedProjectId={project?.id}
-        selectedRepository={selected}
-        snapshot={workingTree.snapshot}
-        active={active}
-        onSelect={onSelectProject}
-      />
-    </section>
-  );
-
   const workspace = (
     <I18nProvider language={language}>
-      {sidebarContainer && createPortal(sidebar, sidebarContainer)}
       <section className="gaze-git-workspace" aria-label={tr("Git 工作区")} hidden={!active}>
         {!project ? (
           <div className="canvas-empty">
             <h2>{tr("请先选择项目")}</h2>
           </div>
         ) : !error &&
-          (!contextMatches || (selected?.kind === "workTree" && !workingTree.snapshot)) ? (
+          !repository?.error &&
+          (!context ||
+            (selectedId != null && !selected) ||
+            (selected?.kind === "workTree" && !snapshot)) ? (
           <div className="reader-state" role="status">
             {tr("正在加载 Git 工作区…")}
           </div>
-        ) : !selected ? (
+        ) : !selected || selected.kind === "missing" ? (
           <div className="canvas-empty">
             <h2>{tr("Git 暂不可用")}</h2>
-            <p role="status">{error || context?.value.error || tr("该项目尚未初始化 Git。")}</p>
+            <p role="status">
+              {error || repository?.error || context?.error || tr("该项目尚未初始化 Git。")}
+            </p>
             <p>{tr("可在终端初始化仓库；找不到 Git 时，在配置中设置 tools.git 路径。")}</p>
             <div>
               {onOpenTerminal && <button onClick={onOpenTerminal}>{tr("打开终端")}</button>}
-              <button onClick={() => setRetry((value) => value + 1)}>{tr("重新检测")}</button>
+              <button
+                onClick={() => {
+                  setError("");
+                  if (selectedId != null && !selected) void git.refreshRepository(selectedId);
+                  else void git.redetect(project);
+                }}
+              >
+                {selectedId != null && !selected ? tr("刷新") : tr("重新检测")}
+              </button>
             </div>
           </div>
         ) : (
@@ -433,7 +368,7 @@ export default function GitWorkspace({
                 <button
                   onClick={() => {
                     setError("");
-                    void refresh();
+                    void git.refreshRepository(selected.id);
                   }}
                 >
                   {tr("刷新")}
@@ -463,16 +398,14 @@ export default function GitWorkspace({
             </header>
             <div className="git-repository-path">
               {selected.path} {tr("· 整个仓库")}
-              {context?.value.projectPrefix
-                ? tr("（当前项目位于 {0}）", context.value.projectPrefix)
-                : ""}
+              {context?.prefix ? tr("（当前项目位于 {0}）", context.prefix) : ""}
               {selected.kind === "bare" ? tr(" · 裸仓库，只读") : ""}
             </div>
 
-            {error && (
+            {(error || repository?.error) && (
               <div className="git-error" role="alert">
-                {error}
-                <button onClick={() => setError("")}>{tr("关闭提示")}</button>
+                {error || repository?.error}
+                {error && <button onClick={() => setError("")}>{tr("关闭提示")}</button>}
               </div>
             )}
             {operations.busy && (
@@ -510,7 +443,7 @@ export default function GitWorkspace({
                 {tab === "changes" && (
                   <MemoChangesPane
                     repository={selected}
-                    snapshot={workingTree.snapshot}
+                    snapshot={snapshot}
                     onOpen={openDiff}
                     onOpenExternal={openFile}
                     onRun={run}

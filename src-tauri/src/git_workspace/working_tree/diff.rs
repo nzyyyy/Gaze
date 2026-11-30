@@ -9,20 +9,34 @@ use std::{
     path::Path,
 };
 
+#[derive(Default)]
+pub(crate) struct BranchStatus {
+    pub head: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
 pub(super) fn status(
     git: &Git,
     repository_id: RepositoryId,
     cwd: &Path,
     ignored: bool,
     snapshot_id: u64,
-) -> Result<WorkingTreeSnapshot, String> {
+    with_ahead_behind: bool,
+) -> Result<(WorkingTreeSnapshot, BranchStatus), String> {
     let mut args = strings(&[
         "--no-optional-locks",
         "status",
         "--porcelain=v2",
         "-z",
+        "--branch",
         "--untracked-files=all",
     ]);
+    args.push(if with_ahead_behind {
+        "--ahead-behind".into()
+    } else {
+        "--no-ahead-behind".into()
+    });
     if ignored {
         args.push("--ignored=matching".into());
     }
@@ -30,12 +44,46 @@ pub(super) fn status(
     if !output.status.success() {
         return Err(error_text(&output));
     }
-    Ok(WorkingTreeSnapshot {
-        id: snapshot_id,
-        repository_id,
-        head_oid: git.text(cwd, &["rev-parse", "--verify", "HEAD"]).ok(),
-        files: parse_porcelain_v2(&output.stdout),
-    })
+    let (head_oid, branch) = parse_branch_headers(&output.stdout);
+    Ok((
+        WorkingTreeSnapshot {
+            id: snapshot_id,
+            repository_id,
+            head_oid,
+            files: parse_porcelain_v2(&output.stdout),
+        },
+        branch,
+    ))
+}
+
+fn parse_branch_headers(bytes: &[u8]) -> (Option<String>, BranchStatus) {
+    let mut head_oid = None;
+    let mut branch = BranchStatus::default();
+    for header in bytes
+        .split(|byte| *byte == 0)
+        .take_while(|record| record.starts_with(b"# "))
+    {
+        let header = String::from_utf8_lossy(header);
+        if let Some(oid) = header.strip_prefix("# branch.oid ") {
+            if oid != "(initial)" {
+                head_oid = Some(oid.to_owned());
+            }
+        } else if let Some(head) = header.strip_prefix("# branch.head ") {
+            branch.head = Some(head.to_owned());
+        } else if let Some(counts) = header.strip_prefix("# branch.ab ") {
+            if let Some((ahead, behind)) = counts.split_once(' ') {
+                branch.ahead = ahead
+                    .strip_prefix('+')
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                branch.behind = behind
+                    .strip_prefix('-')
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+            }
+        }
+    }
+    (head_oid, branch)
 }
 
 pub(super) fn attach_line_stats(git: &Git, cwd: &Path, files: &mut [FileChange]) {

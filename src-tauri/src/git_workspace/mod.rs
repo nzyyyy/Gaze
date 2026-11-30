@@ -69,7 +69,7 @@ pub(crate) struct RepositoryChanged {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GitContext {
     git: GitInfo,
-    repository: Option<RepositorySummary>,
+    repository: Option<RepositoryRecord>,
     project_prefix: String,
     error: Option<String>,
 }
@@ -379,7 +379,7 @@ pub(crate) async fn git_context(
         state.watch(record.id, &inspection, &app_clone)?;
         Ok(GitContext {
             git: info,
-            repository: Some(summary::repository_summary(&git, &record)),
+            repository: Some(record),
             project_prefix: prefix,
             error: None,
         })

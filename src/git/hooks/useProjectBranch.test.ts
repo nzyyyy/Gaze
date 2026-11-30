@@ -1,97 +1,75 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { gitApi } from "../api";
-import type { GitContext } from "../models";
+import { gitApi, type RepositorySummary } from "../api";
+import { useGitRepositories } from "./useGitRepositories";
 import { useProjectBranch } from "./useProjectBranch";
+import type { Project } from "../../lib/types";
 
 vi.mock("../api", () => ({
-  gitApi: { context: vi.fn(), onRepositoryChange: vi.fn() },
+  gitApi: { context: vi.fn(), refreshRepository: vi.fn(), onRepositoryChange: vi.fn() },
 }));
-
-const project = { id: "p1", root: "/repo", name: "Repo" };
-const context = (branch: string | null = "main"): GitContext =>
-  ({ repository: { id: 1, branch, headOid: "abcdef123456" } }) as GitContext;
-
+const a = { id: "a", name: "A", root: "/a" };
+const b = { id: "b", name: "B", root: "/b" };
+const projects = [a, b];
+const summary = (id: number, branch: string | null) =>
+  ({
+    id,
+    kind: "bare",
+    branch,
+    headOid: "abcdef123456",
+  }) as RepositorySummary;
+function useBranch(project: Project | null, all = true) {
+  return useProjectBranch(useGitRepositories(projects, all, project), project);
+}
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(gitApi.context).mockResolvedValue(context());
   vi.mocked(gitApi.onRepositoryChange).mockResolvedValue(() => {});
+  vi.mocked(gitApi.context).mockImplementation(async (projectId) => ({
+    repository: summary(projectId === a.id ? 1 : 2, "main"),
+    projectPrefix: "",
+    error: null,
+    git: { path: "git", version: "2.40", supported: true, error: null },
+  }));
+  vi.mocked(gitApi.refreshRepository).mockImplementation(async (id) => ({
+    summary: summary(id, id === 1 ? "main" : "dev"),
+    snapshot: null,
+  }));
 });
 
-it("updates the branch on repository changes and window focus and cleans up", async () => {
-  const stop = vi.fn();
-  vi.mocked(gitApi.onRepositoryChange).mockResolvedValue(stop);
-  const { result, unmount } = renderHook(() => useProjectBranch(project));
-  await waitFor(() => expect(result.current).toBe("main"));
-  const changed = vi.mocked(gitApi.onRepositoryChange).mock.calls[0]![0];
-  act(() => changed(2));
-  expect(gitApi.context).toHaveBeenCalledTimes(1);
-  vi.mocked(gitApi.context).mockResolvedValue(context("dev"));
-  await act(async () => changed(1));
-  expect(result.current).toBe("dev");
-  vi.mocked(gitApi.context).mockResolvedValue(context("release"));
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(result.current).toBe("release");
-  unmount();
-  await waitFor(() => expect(stop).toHaveBeenCalledOnce());
-  fireFocus();
-  expect(gitApi.context).toHaveBeenCalledTimes(3);
-});
-
-function fireFocus() {
-  act(() => window.dispatchEvent(new Event("focus")));
-}
-
-it("hides the old branch immediately when the project or its root changes", async () => {
-  const { result, rerender } = renderHook(({ current }) => useProjectBranch(current), {
-    initialProps: { current: project },
+it("switches between warmed branches without context or status requests, including on focus", async () => {
+  const { result, rerender } = renderHook(({ project }) => useBranch(project), {
+    initialProps: { project: a },
   });
+  await waitFor(() => expect(gitApi.refreshRepository).toHaveBeenCalledTimes(2));
+  rerender({ project: b });
+  expect(result.current).toBe("dev");
+  rerender({ project: a });
+  expect(result.current).toBe("main");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(gitApi.context).toHaveBeenCalledTimes(2);
+  expect(gitApi.refreshRepository).toHaveBeenCalledTimes(2);
+});
+
+it("updates the branch on its repository event and clears it on failure", async () => {
+  const { result } = renderHook(() => useBranch(a, false));
   await waitFor(() => expect(result.current).toBe("main"));
-  let finish!: (value: GitContext) => void;
-  vi.mocked(gitApi.context).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-  rerender({ current: { ...project, root: "/new" } });
+  const change = vi.mocked(gitApi.onRepositoryChange).mock.calls[0]![0];
+  vi.mocked(gitApi.refreshRepository).mockResolvedValueOnce({
+    summary: summary(1, null),
+    snapshot: null,
+  });
+  await act(async () => change(1));
+  expect(result.current).toBe("分离 HEAD · abcdef12");
+  vi.mocked(gitApi.refreshRepository).mockRejectedValueOnce(new Error("repository unavailable"));
+  await act(async () => change(1));
   expect(result.current).toBeNull();
-  vi.mocked(gitApi.context).mockResolvedValue(context("other"));
-  rerender({ current: { ...project, id: "p2", root: "/other" } });
-  await waitFor(() => expect(result.current).toBe("other"));
-  await act(async () => finish(context("stale")));
-  expect(result.current).toBe("other");
+  expect(gitApi.context).toHaveBeenCalledTimes(1);
 });
 
-it("ignores an older refresh that finishes after a newer one", async () => {
-  const { result } = renderHook(() => useProjectBranch(project));
-  await waitFor(() => expect(result.current).toBe("main"));
-  let finish!: (value: GitContext) => void;
-  vi.mocked(gitApi.context).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-  fireFocus();
-  vi.mocked(gitApi.context).mockResolvedValue(context("new"));
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  await act(async () => finish(context("old")));
-  expect(result.current).toBe("new");
-});
-
-it("hides the branch when the repository disappears or reading fails", async () => {
-  const { result } = renderHook(() => useProjectBranch(project));
-  await waitFor(() => expect(result.current).toBe("main"));
-  vi.mocked(gitApi.context).mockResolvedValue({ repository: null } as GitContext);
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(result.current).toBeNull();
-  vi.mocked(gitApi.context).mockResolvedValue(context("restored"));
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(result.current).toBe("restored");
-  vi.mocked(gitApi.context).mockRejectedValue(new Error("unavailable"));
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(result.current).toBeNull();
-});
-
-it("shows detached HEAD with its short commit ID", async () => {
-  vi.mocked(gitApi.context).mockResolvedValue(context(null));
-  const { result } = renderHook(() => useProjectBranch(project));
-  await waitFor(() => expect(result.current).toBe("分离 HEAD · abcdef12"));
-});
-
-it("does not request Git context without a current project", () => {
-  const { result } = renderHook(() => useProjectBranch(null));
+it("does not request Git context with no consumers", () => {
+  const { result } = renderHook(() => useBranch(null, false));
   expect(result.current).toBeNull();
   expect(gitApi.context).not.toHaveBeenCalled();
 });

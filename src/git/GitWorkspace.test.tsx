@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import GitWorkspace from "./GitWorkspace";
+import { createPortal } from "react-dom";
+import type { ComponentProps } from "react";
+import Workspace from "./GitWorkspace";
+import { GitProjectList } from "./components/GitProjectList";
+import { useGitRepositories } from "./hooks/useGitRepositories";
+import type { Project } from "../lib/types";
 import {
   api,
   type GitContext,
@@ -10,8 +15,8 @@ import {
   type RepositorySummary,
 } from "./api";
 
-vi.mock("./api", () => ({
-  api: {
+vi.mock("./api", () => {
+  const api = {
     context: vi.fn(),
     refreshRepository: vi.fn(),
     onOperationEvent: vi.fn(),
@@ -25,8 +30,52 @@ vi.mock("./api", () => ({
     getStashes: vi.fn(),
     previewOperation: vi.fn(),
     startOperation: vi.fn(),
-  },
-}));
+  };
+  return { api, gitApi: api };
+});
+
+function GitWorkspace({
+  projects,
+  sidebarContainer,
+  onSelectProject,
+  preload,
+  ...props
+}: Omit<ComponentProps<typeof Workspace>, "git"> & {
+  projects: Project[];
+  sidebarContainer: HTMLElement | null;
+  onSelectProject: (project: Project) => void;
+  preload?: boolean;
+}) {
+  const registered = projects.some(
+    (project) => project.id === props.project?.id && project.root === props.project?.root,
+  )
+    ? projects
+    : props.project
+      ? [props.project]
+      : [];
+  const git = useGitRepositories(
+    registered,
+    props.active && !!sidebarContainer,
+    props.active || preload ? props.project : null,
+  );
+  return (
+    <>
+      {sidebarContainer &&
+        props.active &&
+        createPortal(
+          <GitProjectList
+            git={git}
+            projects={registered}
+            selectedProjectId={props.project?.id}
+            onSelect={onSelectProject}
+          />,
+          sidebarContainer,
+        )}
+      <Workspace {...props} git={git} />
+    </>
+  );
+}
+
 const repository: RepositorySummary = {
   id: 1,
   path: "/repo",
@@ -108,6 +157,42 @@ beforeEach(() => {
   });
 });
 afterEach(() => sidebarContainer.remove());
+
+it("reuses the operation's repository event to refresh the open diff once", async () => {
+  const initial = await api.refreshRepository(1);
+  vi.mocked(api.refreshRepository).mockClear();
+  vi.mocked(api.previewOperation).mockResolvedValue({
+    requiresConfirmation: false,
+  } as OperationPreview);
+  vi.mocked(api.startOperation).mockResolvedValue({ operationId: 9, accepted: true });
+
+  render(<GitWorkspace project={project} active {...callbacks} sidebarContainer={null} />);
+  fireEvent.click(await screen.findByRole("button", { name: "src/a.ts" }));
+  await screen.findByRole("button", { name: "在编辑器打开" });
+  fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+  await waitFor(() => expect(api.startOperation).toHaveBeenCalled());
+
+  let finish!: (value: RepositoryRefresh) => void;
+  vi.mocked(api.refreshRepository).mockReturnValueOnce(
+    new Promise((resolve) => (finish = resolve)),
+  );
+  await act(async () => {
+    for (const [onChange] of vi.mocked(api.onRepositoryChange).mock.calls) onChange(1);
+    vi.mocked(api.onOperationEvent).mock.calls[0]![0]({
+      operationId: 9,
+      repositoryId: 1,
+      kind: "finished",
+      message: "Fetched",
+      exitCode: 0,
+      outcome: "succeeded",
+    });
+  });
+  expect(api.refreshRepository).toHaveBeenCalledTimes(2);
+  await act(async () => finish({ ...initial, snapshot: { ...initial.snapshot!, id: 3 } }));
+  expect(api.refreshRepository).toHaveBeenCalledTimes(2);
+  expect(api.getDiff).toHaveBeenCalledTimes(2);
+  expect(api.getDiff).toHaveBeenLastCalledWith(1, 3, "src/a.ts", false, false);
+});
 
 it("keeps projects, diffs and history browsable while disabling repository writes", async () => {
   let receive!: (event: OperationEvent) => void;
@@ -250,12 +335,11 @@ it("reuses context initialization when opening during hidden preloading", async 
   const props = { ...callbacks, sidebarContainer: null };
   const { rerender } = render(<GitWorkspace project={project} active={false} preload {...props} />);
   expect(api.context).toHaveBeenCalledTimes(1);
-  // 隐藏预加载只保留历史监听，激活后才增加工作区刷新监听。
-  expect(api.onRepositoryChange).toHaveBeenCalledTimes(1);
+  const subscriptions = vi.mocked(api.onRepositoryChange).mock.calls.length;
   expect(screen.queryByRole("region", { name: "Git 工作区" })).not.toBeInTheDocument();
   rerender(<GitWorkspace project={project} active preload {...props} />);
   expect(api.context).toHaveBeenCalledTimes(1);
-  expect(api.onRepositoryChange).toHaveBeenCalledTimes(2);
+  expect(api.onRepositoryChange).toHaveBeenCalledTimes(subscriptions);
   expect(screen.getByRole("status")).toHaveTextContent("正在加载 Git 工作区…");
   expect(screen.queryByText("Git 暂不可用")).not.toBeInTheDocument();
   await act(async () => {
@@ -288,7 +372,7 @@ it("keeps one loading state and reuses the first snapshot request when preloadin
   await screen.findByRole("button", { name: "src/a.ts" });
 });
 
-it("warms the current repository while hidden and refreshes without replacing content on return", async () => {
+it("reuses the preloaded repository on return", async () => {
   const props = { ...callbacks, sidebarContainer: null };
   const { rerender } = render(<GitWorkspace project={project} active={false} preload {...props} />);
   await waitFor(() => expect(api.refreshRepository).toHaveBeenCalledTimes(1));
@@ -299,7 +383,7 @@ it("warms the current repository while hidden and refreshes without replacing co
   rerender(<GitWorkspace project={project} active preload {...props} />);
   expect(screen.getByRole("button", { name: "src/a.ts" })).toBeVisible();
   expect(screen.queryByText("正在加载 Git 工作区…")).not.toBeInTheDocument();
-  await waitFor(() => expect(api.refreshRepository).toHaveBeenCalledTimes(2));
+  expect(api.refreshRepository).toHaveBeenCalledTimes(1);
 });
 
 it("does not restart preloading when a ready workspace is hidden", async () => {
@@ -427,7 +511,7 @@ it("switches projects from the Git sidebar without showing a file tree", async (
   expect(within(sidebarContainer).queryByRole("tree")).not.toBeInTheDocument();
 });
 
-it("retains the open diff and commit draft while hidden and refreshes them on return", async () => {
+it("retains the open diff and commit draft without refreshing on return", async () => {
   const { rerender } = render(<GitWorkspace project={project} active {...callbacks} />);
   fireEvent.click(await screen.findByRole("button", { name: "src/a.ts" }));
   await screen.findByRole("button", { name: "在编辑器打开" });
@@ -438,9 +522,8 @@ it("retains the open diff and commit draft while hidden and refreshes them on re
   const count = vi.mocked(api.refreshRepository).mock.calls.length;
   rerender(<GitWorkspace project={project} active {...callbacks} />);
   expect(screen.getByRole("button", { name: "在编辑器打开" })).toBeVisible();
-  await waitFor(() =>
-    expect(vi.mocked(api.refreshRepository).mock.calls.length).toBeGreaterThan(count),
-  );
+  expect(api.refreshRepository).toHaveBeenCalledTimes(count);
+  expect(api.getDiff).toHaveBeenCalledTimes(1);
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: "提交信息" })).toHaveValue("保留这份提交草稿"),
   );

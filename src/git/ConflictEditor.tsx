@@ -6,10 +6,12 @@ import { useI18n } from "./i18n";
 
 export function ConflictEditor({
   document,
+  disabled = false,
   onBack,
   onResolve,
 }: {
   document: ConflictDocument;
+  disabled?: boolean;
   onBack: () => void;
   onResolve: (choices: ConflictResolution[]) => void;
 }) {
@@ -45,7 +47,7 @@ export function ConflictEditor({
         <button onClick={onBack}>← {t("back")}</button>
         <strong>{document.path}</strong>
         <span>{remaining ? `${remaining} ${t("blocksRemaining")}` : t("readyToResolve")}</span>
-        <OperationButton className="primary" disabled={remaining > 0} onClick={resolve}>
+        <OperationButton className="primary" disabled={disabled || remaining > 0} onClick={resolve}>
           {t("resolveAndStage")}
         </OperationButton>
       </header>

@@ -35,6 +35,7 @@ import {
   type FileOperationResult,
 } from "./FileOperationDialog";
 import { FileTreeMenu, type TreeMenuTarget } from "./FileTreeMenu";
+import type { GitRepositories } from "../../git/hooks/useGitRepositories";
 import { useFileTreeGit } from "../../git/hooks/useFileTreeGit";
 import "./FileTree.css";
 
@@ -56,10 +57,10 @@ interface FlatNode {
 }
 
 interface FileTreeProps {
+  git: GitRepositories;
   projects: Project[];
   activeProjectId: string | null;
   activeFilePath: string | null;
-  active: boolean;
   shortcutBindings: ShortcutBindings;
   refresh: TreeRefresh;
   initialOpenProjects?: string[];
@@ -97,10 +98,10 @@ export interface FileTreeHandle {
 
 export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
   {
+    git,
     projects,
     activeProjectId,
     activeFilePath,
-    active,
     shortcutBindings,
     refresh,
     initialOpenProjects,
@@ -130,7 +131,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const selectionAnchor = useRef<string | null>(null);
-  const gitStatuses = useFileTreeGit(projects, refresh.token, active);
+  const gitStatuses = useFileTreeGit(git, projects);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [pasteBusy, setPasteBusy] = useState(false);
   const pastingRef = useRef(false);

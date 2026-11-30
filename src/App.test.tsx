@@ -46,6 +46,7 @@ const apiMock = vi.hoisted(() => ({
 
 const gitApiMock = vi.hoisted(() => ({
   context: vi.fn().mockResolvedValue({ repository: null }),
+  refreshRepository: vi.fn(),
   onRepositoryChange: vi.fn().mockResolvedValue(() => {}),
 }));
 
@@ -184,15 +185,20 @@ describe("App", () => {
 
   it("shows the current project before its branch in the title bar and hides the branch without a repository", async () => {
     vi.mocked(gitApi.context).mockResolvedValue({
-      repository: { id: 1, branch: "feature/title-bar" },
+      repository: { id: 1, path: "/demo", name: "Demo", group: null, favorite: false, order: 0 },
     } as GitContext);
+    vi.mocked(gitApi.refreshRepository).mockResolvedValue({
+      summary: { id: 1, branch: "feature/title-bar", kind: "bare" },
+      snapshot: null,
+    } as Awaited<ReturnType<typeof gitApi.refreshRepository>>);
     render(<App />);
     const branch = await screen.findByRole("status", { name: "当前 Git 分支" });
     expect(branch).toHaveTextContent("feature/title-bar");
     expect(branch.closest(".topbar")).toBeInTheDocument();
     expect(screen.getByRole("banner")).toHaveTextContent(/Demo\s*feature\/title-bar/);
-    vi.mocked(gitApi.context).mockResolvedValue({ repository: null } as GitContext);
-    await act(async () => window.dispatchEvent(new Event("focus")));
+    vi.mocked(gitApi.refreshRepository).mockRejectedValueOnce(new Error("repository unavailable"));
+    const onChange = vi.mocked(gitApi.onRepositoryChange).mock.lastCall![0];
+    await act(async () => onChange(1));
     expect(screen.queryByRole("status", { name: "当前 Git 分支" })).not.toBeInTheDocument();
     expect(within(screen.getByRole("banner")).getByText("Demo")).toBeInTheDocument();
   });

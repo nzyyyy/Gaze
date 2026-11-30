@@ -133,6 +133,28 @@ impl Git {
         let selected = selected
             .canonicalize()
             .map_err(|e| format!("Cannot access repository path: {e}"))?;
+        let args = strings(&[
+            "rev-parse",
+            "--is-bare-repository",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ]);
+        if let Ok(output) = self.run(&selected, &args, None) {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let lines: Vec<_> = text.lines().collect();
+                if let ["false", git_dir, common_dir, root] = lines.as_slice() {
+                    return Ok(RepositoryInspection {
+                        root: resolve_git_path(&selected, root),
+                        git_dir: resolve_git_path(&selected, git_dir),
+                        common_git_dir: resolve_git_path(&selected, common_dir),
+                        bare: false,
+                    });
+                }
+            }
+        }
+        // Bare repositories have no top-level worktree, and paths may contain newlines.
         let bare = self.text(&selected, &["rev-parse", "--is-bare-repository"])? == "true";
         let root = if bare {
             selected.clone()

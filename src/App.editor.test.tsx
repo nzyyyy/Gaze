@@ -101,6 +101,7 @@ const discardRecoverySpy = vi.hoisted(() => vi.fn().mockResolvedValue(undefined)
 const gitApiMock = vi.hoisted(() => ({
   context: vi.fn().mockResolvedValue({ repository: null }),
   getFileBase: vi.fn(),
+  refreshRepository: vi.fn(),
   onRepositoryChange: vi.fn(),
 }));
 
@@ -118,39 +119,23 @@ vi.mock("./git/GitWorkspace", async () => {
   return {
     default: function FakeGitWorkspace({
       active,
-      preload,
       project,
-      projects,
-      onSelectProject,
       prepareOperation,
     }: {
       active: boolean;
-      preload?: boolean;
       project: Project | null;
-      projects: Project[];
-      onSelectProject: (project: Project) => void;
       prepareOperation: PrepareGitOperation;
     }) {
       gitPreparation.current = prepareOperation;
       const [position, setPosition] = useState("");
       return (
-        <section
-          aria-label="Git 工作区"
-          hidden={!active}
-          data-preload={preload}
-          data-root={project?.root}
-        >
+        <section aria-label="Git 工作区" hidden={!active} data-root={project?.root}>
           <strong>{project?.name}</strong>
           <input
             aria-label="Git 浏览位置"
             value={position}
             onChange={(event) => setPosition(event.target.value)}
           />
-          {projects.map((item) => (
-            <button key={item.id} onClick={() => onSelectProject(item)}>
-              Git 项目 {item.name}
-            </button>
-          ))}
         </section>
       );
     },
@@ -2255,7 +2240,11 @@ describe("App editor panes", () => {
         });
       });
       expect(screen.getByTestId("editor-p1\u0000README.md")).toHaveAttribute("data-locked", "true");
-      await user.click(screen.getByRole("button", { name: "Git 项目 Second" }));
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Git 项目" })).getByRole("button", {
+          name: /Second/,
+        }),
+      );
       expect(screen.getByRole("region", { name: "Git 工作区" })).toHaveAttribute(
         "data-root",
         second.root,
@@ -2306,7 +2295,9 @@ describe("App editor panes", () => {
     });
     const { container } = render(<App />);
     await screen.findByRole("button", { name: "Git 管理" });
-    expect(schedule).toHaveBeenCalledWith(expect.any(Function), { timeout: 1500 });
+    await waitFor(() =>
+      expect(schedule).toHaveBeenCalledWith(expect.any(Function), { timeout: 1500 }),
+    );
     expect(container.querySelector('[aria-label="Git 工作区"]')).toBeNull();
     await act(async () => {
       idle({ didTimeout: false, timeRemaining: () => 10 });
@@ -2315,7 +2306,6 @@ describe("App editor panes", () => {
       expect(container.querySelectorAll('[aria-label="Git 工作区"]')).toHaveLength(1),
     );
     const workspace = container.querySelector('[aria-label="Git 工作区"]')!;
-    expect(workspace).toHaveAttribute("data-preload", "true");
     expect(workspace).toHaveAttribute("data-root", "/demo");
     expect(workspace).not.toBeVisible();
     expect(screen.getByRole("button", { name: "项目文件" })).toHaveAttribute(
@@ -2393,8 +2383,8 @@ describe("App editor panes", () => {
     expect(container.querySelector('[aria-label="Git 工作区"]')).toBeNull();
     await waitFor(() =>
       expect(container.querySelector('[aria-label="Git 工作区"]')).toHaveAttribute(
-        "data-preload",
-        "true",
+        "data-root",
+        project.root,
       ),
     );
     expect(screen.queryByRole("region", { name: "Git 工作区" })).not.toBeInTheDocument();
@@ -2402,6 +2392,14 @@ describe("App editor panes", () => {
 
   it("keeps a separate Git browsing position for each visited project without opening tabs", async () => {
     const user = userEvent.setup();
+    gitApiMock.context.mockImplementation(async (id: string) => ({
+      repository: { id: id === project.id ? 1 : 2 },
+      projectPrefix: "",
+    }));
+    gitApiMock.refreshRepository.mockImplementation(async (id: number) => ({
+      summary: { id, kind: "workTree", branch: id === 1 ? "main" : "dev" },
+      snapshot: { id, repositoryId: id, headOid: "abc", files: [] },
+    }));
     apiMock.bootstrapWorkspace.mockResolvedValue({
       projects: [project, { id: "p2", name: "Second", root: "/second" }],
       activeProjectId: project.id,
@@ -2410,21 +2408,38 @@ describe("App editor panes", () => {
     });
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Git 管理" }));
+    await waitFor(() => expect(gitApiMock.refreshRepository).toHaveBeenCalledTimes(2));
+    gitApiMock.context.mockClear();
+    gitApiMock.refreshRepository.mockClear();
     const first = await screen.findByRole("textbox", { name: "Git 浏览位置" });
     await user.type(first, "src/a.ts");
-    await user.click(screen.getByRole("button", { name: "Git 项目 Second" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Git 项目" })).getByRole("button", {
+        name: /Second/,
+      }),
+    );
     const second = screen.getByRole("textbox", { name: "Git 浏览位置" });
     expect(second).not.toBe(first);
     expect(second).toHaveValue("");
     await user.type(second, "历史 / abc123");
-    await user.click(screen.getByRole("button", { name: `Git 项目 ${project.name}` }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Git 项目" })).getByRole("button", {
+        name: new RegExp(project.name),
+      }),
+    );
     expect(screen.getByRole("textbox", { name: "Git 浏览位置" })).toBe(first);
     expect(first).toHaveValue("src/a.ts");
-    await user.click(screen.getByRole("button", { name: "Git 项目 Second" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Git 项目" })).getByRole("button", {
+        name: /Second/,
+      }),
+    );
     expect(screen.getByRole("textbox", { name: "Git 浏览位置" })).toBe(second);
     expect(second).toHaveValue("历史 / abc123");
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.getAllByRole("region", { name: "Git 工作区" })).toHaveLength(1);
+    expect(gitApiMock.context).not.toHaveBeenCalled();
+    expect(gitApiMock.refreshRepository).not.toHaveBeenCalled();
   });
 
   it("opens a newly created file and moves within a selected parent", async () => {

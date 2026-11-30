@@ -1,10 +1,20 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { api, type FileChange, type GitContext, type RepositoryRefresh } from "../api";
-import { GitProjectList } from "./GitProjectList";
+import { gitApi as api, type FileChange, type GitContext, type RepositoryRefresh } from "../api";
+import { GitProjectList as ProjectList } from "./GitProjectList";
+import { useGitRepositories } from "../hooks/useGitRepositories";
+import type { ComponentProps } from "react";
+
+function GitProjectList({
+  active,
+  ...props
+}: Omit<ComponentProps<typeof ProjectList>, "git"> & { active: boolean }) {
+  const git = useGitRepositories(props.projects, active, null);
+  return <ProjectList {...props} git={git} />;
+}
 
 vi.mock("../api", () => ({
-  api: { context: vi.fn(), refreshRepository: vi.fn(), onRepositoryChange: vi.fn() },
+  gitApi: { context: vi.fn(), refreshRepository: vi.fn(), onRepositoryChange: vi.fn() },
 }));
 
 const projects = [
@@ -122,39 +132,29 @@ it("shows pending sync counts for shared repositories and clears them after sync
   expect(within(row("Clean")).getByLabelText("待拉取 2 个提交")).toBeInTheDocument();
 });
 
-it("keeps branches and totals visible while refreshing on return", async () => {
+it("keeps cached totals on return and refreshes only dirty repositories", async () => {
   vi.mocked(api.refreshRepository).mockImplementation(async (id) => refresh(id, [file()]));
   const { rerender } = render(<GitProjectList {...props} />);
   await screen.findAllByLabelText("新增 3 行，删除 2 行");
   rerender(<GitProjectList {...props} active={false} />);
-  let finish!: (value: GitContext) => void;
-  vi.mocked(api.context).mockReturnValue(
+  act(() => vi.mocked(api.onRepositoryChange).mock.calls[0]![0](1));
+  expect(api.refreshRepository).toHaveBeenCalledTimes(2);
+  let finish!: (value: RepositoryRefresh) => void;
+  vi.mocked(api.refreshRepository).mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
     }),
   );
-  vi.mocked(api.refreshRepository).mockImplementation(async (id) => ({
-    ...refresh(id),
-    summary: { ...refresh(id).summary, branch: "dev" },
-  }));
   rerender(<GitProjectList {...props} />);
   expect(within(row("Gaze")).getByText("main")).toBeInTheDocument();
   expect(row("Gaze")).toHaveClass("has-changes");
-  expect(within(row("Gaze")).getByLabelText("新增 3 行，删除 2 行")).toBeInTheDocument();
-  expect(screen.queryByText("正在读取…")).not.toBeInTheDocument();
-  await act(async () => {
-    finish({ repository: refresh(1).summary } as GitContext);
-  });
-  await waitFor(() => expect(within(row("Gaze")).getByText("dev")).toBeInTheDocument());
+  await waitFor(() => expect(api.refreshRepository).toHaveBeenCalledTimes(3));
+  const next = refresh(1);
+  await act(async () => finish({ ...next, summary: { ...next.summary, branch: "dev" } }));
+  expect(within(row("Gaze")).getByText("dev")).toBeInTheDocument();
   expect(row("Gaze")).not.toHaveClass("has-changes");
-});
-
-it("shows the selected preloaded snapshot before sidebar requests resolve", () => {
-  const next = refresh(1, [file()]);
-  vi.mocked(api.context).mockReturnValue(new Promise(() => {}));
-  render(<GitProjectList {...props} selectedRepository={next.summary} snapshot={next.snapshot!} />);
-  expect(within(row("Gaze")).getByText("main")).toBeInTheDocument();
-  expect(within(row("Gaze")).getByLabelText("新增 3 行，删除 2 行")).toBeInTheDocument();
+  expect(vi.mocked(api.refreshRepository).mock.calls.map(([id]) => id)).toEqual([1, 2, 1]);
+  expect(api.context).toHaveBeenCalledTimes(projects.length);
 });
 
 it("invalidates cached results when a project root changes", async () => {
@@ -182,18 +182,42 @@ it("refreshes only the changed repository and clears its highlight when clean", 
   expect(vi.mocked(api.refreshRepository).mock.calls.map(([id]) => id)).toEqual([1, 2, 1]);
 });
 
-it("uses a newer selected snapshot immediately and keeps project navigation available", async () => {
-  const { rerender } = render(<GitProjectList {...props} />);
+it("coalesces changes received while a repository read is in flight", async () => {
+  let finish!: (value: RepositoryRefresh) => void;
+  vi.mocked(api.refreshRepository).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  render(<GitProjectList {...props} projects={[projects[0]!]} />);
+  await waitFor(() => expect(api.refreshRepository).toHaveBeenCalledOnce());
+  const change = vi.mocked(api.onRepositoryChange).mock.calls[0]![0];
+  act(() => {
+    change(1);
+    change(1);
+  });
+  expect(api.refreshRepository).toHaveBeenCalledOnce();
+  const next = refresh(1);
+  vi.mocked(api.refreshRepository).mockResolvedValueOnce({
+    ...next,
+    summary: { ...next.summary, branch: "current" },
+  });
+  await act(async () => finish({ ...next, summary: { ...next.summary, branch: "superseded" } }));
+  expect(within(row("Gaze")).getByText("current")).toBeInTheDocument();
+  expect(screen.queryByText("superseded")).not.toBeInTheDocument();
+  expect(api.refreshRepository).toHaveBeenCalledTimes(2);
+});
+
+it("shares a newer snapshot with every project and keeps navigation available", async () => {
+  render(<GitProjectList {...props} />);
   await screen.findAllByText("工作区干净");
   const next = refresh(1, [file({ additions: 10, deletions: 4, conflict: true })]);
-  rerender(
-    <GitProjectList
-      {...props}
-      selectedRepository={{ ...next.summary, ahead: 4, behind: 1 }}
-      snapshot={{ ...next.snapshot!, id: 5 }}
-    />,
-  );
-  expect(screen.getAllByLabelText("新增 10 行，删除 4 行")).toHaveLength(2);
+  vi.mocked(api.refreshRepository).mockResolvedValueOnce({
+    ...next,
+    summary: { ...next.summary, ahead: 4, behind: 1 },
+  });
+  act(() => vi.mocked(api.onRepositoryChange).mock.calls[0]![0](1));
+  expect(await screen.findAllByLabelText("新增 10 行，删除 4 行")).toHaveLength(2);
   expect(row("Gaze")).toHaveClass("has-conflicts");
   expect(screen.getAllByLabelText("待推送 4 个提交")).toHaveLength(2);
   expect(screen.getAllByLabelText("待拉取 1 个提交")).toHaveLength(2);
@@ -205,14 +229,7 @@ it("uses a newer selected snapshot immediately and keeps project navigation avai
 it("removes old totals on failure even when the selected snapshot still contains changes", async () => {
   const next = refresh(1, [file()]);
   vi.mocked(api.refreshRepository).mockResolvedValue(next);
-  render(
-    <GitProjectList
-      {...props}
-      projects={[projects[0]!]}
-      selectedRepository={next.summary}
-      snapshot={next.snapshot!}
-    />,
-  );
+  render(<GitProjectList {...props} projects={[projects[0]!]} />);
   await screen.findByLabelText("新增 3 行，删除 2 行");
   vi.mocked(api.refreshRepository).mockRejectedValueOnce(new Error("repository unavailable"));
   act(() => vi.mocked(api.onRepositoryChange).mock.calls[0]![0](1));
@@ -236,13 +253,18 @@ it("ignores responses from a removed project root and stops reading while hidden
   rerender(<GitProjectList {...props} projects={[{ ...projects[0]!, root: "/new" }]} />);
   await screen.findByText("工作区干净");
   await act(async () => {
-    finish({ repository: refresh(99).summary } as GitContext);
+    finish({
+      repository: refresh(99).summary,
+      projectPrefix: "",
+      error: null,
+      git: { path: "git", version: "2.40", supported: true, error: null },
+    });
   });
   expect(api.refreshRepository).not.toHaveBeenCalledWith(99);
   rerender(<GitProjectList {...props} active={false} />);
   const count = vi.mocked(api.refreshRepository).mock.calls.length;
   fireEvent.focus(window);
   act(() => vi.mocked(api.onRepositoryChange).mock.calls[0]![0](1));
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await act(async () => {});
   expect(api.refreshRepository).toHaveBeenCalledTimes(count);
 });

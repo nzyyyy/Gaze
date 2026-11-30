@@ -55,7 +55,26 @@ pub(crate) fn read_snapshot(
     include_ignored: bool,
     snapshot_id: u64,
 ) -> Result<WorkingTreeSnapshot, String> {
-    diff::status(git, repository_id, root, include_ignored, snapshot_id)
+    diff::status(
+        git,
+        repository_id,
+        root,
+        include_ignored,
+        snapshot_id,
+        false,
+    )
+    .map(|(snapshot, _)| snapshot)
+}
+
+pub(crate) use diff::BranchStatus;
+
+pub(crate) fn read_repository_status(
+    git: &Git,
+    repository_id: RepositoryId,
+    root: &Path,
+    snapshot_id: u64,
+) -> Result<(WorkingTreeSnapshot, BranchStatus), String> {
+    diff::status(git, repository_id, root, false, snapshot_id, true)
 }
 
 pub(crate) fn attach_line_stats(git: &Git, root: &Path, files: &mut [FileChange]) {

@@ -358,9 +358,9 @@ fn cancelled_repository_message(app: &AppHandle, repository_id: RepositoryId) ->
             state
                 .git()
                 .ok()
-                .map(|git| crate::git_workspace::summary::repository_summary(&git, &record))
+                .and_then(|git| git.inspect_repository(Path::new(&record.path)).ok())
         })
-        .and_then(|summary| summary.ongoing);
+        .and_then(|inspection| super::git::ongoing_state(&inspection.git_dir));
     match ongoing.map(|state| state.kind) {
         Some(OngoingKind::Merge) => "Operation cancelled. Repository remains in a merge state.",
         Some(OngoingKind::Rebase) => "Operation cancelled. Repository remains in a rebase state.",

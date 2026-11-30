@@ -360,7 +360,7 @@ export type WorkingTreeSnapshot = {
 
 export interface GitContext {
   git: GitInfo;
-  repository: RepositorySummary | null;
+  repository: RepositoryRecord | null;
   projectPrefix: string;
   error: string | null;
 }

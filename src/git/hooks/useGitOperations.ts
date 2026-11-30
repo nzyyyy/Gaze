@@ -18,7 +18,7 @@ import {
 export function useGitOperations(
   repository: RepositorySummary | undefined,
   prepare: PrepareGitOperation,
-  refresh: () => Promise<void>,
+  refresh: (repositoryId: number) => Promise<void>,
   onNotice?: (message: string) => void,
 ) {
   const [pending, setPending] = useState<Pending>();
@@ -30,6 +30,7 @@ export function useGitOperations(
   const reserved = useRef(false);
   const repositoryIdRef = useRef(repository?.id);
   repositoryIdRef.current = repository?.id;
+  const runningRepository = useRef<number | undefined>(undefined);
   const completions = useRef(new Map<number, (outcome: OperationOutcome) => void>());
   const early = useRef(new Map<number, OperationOutcome>());
   const ready = useRef<Promise<() => void> | null>(null);
@@ -76,7 +77,12 @@ export function useGitOperations(
   useEffect(() => {
     let disposed = false;
     const subscription = api.onOperationEvent((event: OperationEvent) => {
-      if (disposed || event.repositoryId !== repositoryIdRef.current) return;
+      if (
+        disposed ||
+        (event.repositoryId !== repositoryIdRef.current &&
+          event.repositoryId !== runningRepository.current)
+      )
+        return;
       appendLog({
         timestamp: new Date().toISOString(),
         kind: event.kind,
@@ -113,6 +119,7 @@ export function useGitOperations(
     ) => {
       let settle: Awaited<ReturnType<PrepareGitOperation>> | undefined;
       let outcome: OperationOutcome = "failed";
+      runningRepository.current = repositoryId;
       setBusy(true);
       try {
         await ready.current;
@@ -134,11 +141,12 @@ export function useGitOperations(
         } catch (error) {
           reportError(errorMessage(error));
         }
+        runningRepository.current = undefined;
         reserved.current = false;
         setBusy(false);
         setOperationId(undefined);
+        await refresh(repositoryId);
         onFinished?.(outcome);
-        await refresh();
       }
     },
     [prepare, refresh, reportError],

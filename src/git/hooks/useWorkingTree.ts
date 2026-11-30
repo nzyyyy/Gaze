@@ -5,7 +5,6 @@ import {
   type ConflictDocument,
   type DiffFile,
   type FileChange,
-  type RepositorySummary,
   type WorkingTreeSnapshot,
 } from "../api";
 import { errorMessage } from "../types";
@@ -28,16 +27,13 @@ export function useWorkingTree({
   reportError,
   selectedIdRef,
   selectedId,
-  setRepositoriesRef,
+  ensureSnapshot,
 }: {
   reportError: (message: string) => void;
   selectedIdRef: React.MutableRefObject<number | undefined>;
   selectedId?: number;
-  setRepositoriesRef: React.MutableRefObject<
-    React.Dispatch<React.SetStateAction<RepositorySummary[]>>
-  >;
+  ensureSnapshot: (repositoryId: number) => Promise<WorkingTreeSnapshot | undefined>;
 }) {
-  const [snapshot, setSnapshot] = useState<WorkingTreeSnapshot>();
   const [branchComparison, setBranchComparison] = useState<{ patch: string }>();
   const [diff, setDiff] = useState<DiffFile>();
   const [companionDiff, setCompanionDiff] = useState<DiffFile>();
@@ -50,9 +46,6 @@ export function useWorkingTree({
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const detailRequest = useRef(0);
   const reloadRequest = useRef(0);
-  const statusRequest = useRef(0);
-  const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
   const diffRef = useRef(diff);
   diffRef.current = diff;
   const diffSnapshotRef = useRef(diffSnapshotId);
@@ -86,39 +79,10 @@ export function useWorkingTree({
     setConflict(undefined);
   };
 
-  const refreshStatus = useCallback(
-    async (repositoryId = selectedIdRef.current, includeIgnored = false) => {
-      if (!repositoryId) return;
-      const request = ++statusRequest.current;
-      try {
-        const value = await api.getStatus(repositoryId, includeIgnored);
-        if (request !== statusRequest.current || repositoryId !== selectedIdRef.current) return;
-        setSnapshot(value);
-        const changedCount = value.files.length;
-        const conflictCount = value.files.filter((file) => file.conflict).length;
-        setRepositoriesRef.current((current) =>
-          current.map((item) =>
-            item.id === repositoryId &&
-            (item.changedCount !== changedCount || item.conflictCount !== conflictCount)
-              ? { ...item, changedCount, conflictCount }
-              : item,
-          ),
-        );
-        return value;
-      } catch (error) {
-        if (request !== statusRequest.current || repositoryId !== selectedIdRef.current) return;
-        setSnapshot(undefined);
-        reportError(errorMessage(error));
-      }
-    },
-    [reportError, selectedIdRef, setRepositoriesRef],
-  );
-
   const openDiff = useCallback(
-    async (file: FileChange, _staged?: boolean) => {
-      if (!selectedId || !snapshot) return;
+    async (requested: FileChange, _staged?: boolean) => {
+      if (selectedId == null) return;
       const repositoryId = selectedId;
-      const snapshotId = snapshot.id;
       const request = ++detailRequest.current;
       clearFileDiff();
       setConflict(undefined);
@@ -126,6 +90,11 @@ export function useWorkingTree({
       setSelectedCommit(undefined);
       setDetailKind(undefined);
       try {
+        const snapshot = await ensureSnapshot(repositoryId);
+        if (request !== detailRequest.current || selectedIdRef.current !== repositoryId) return;
+        const file = snapshot?.files.find(({ path }) => path === requested.path);
+        if (!snapshot || !file) return;
+        const snapshotId = snapshot.id;
         if (file.conflict) {
           const document = await api.getConflictDocument(repositoryId, snapshotId, file.path);
           if (request === detailRequest.current && selectedIdRef.current === repositoryId) {
@@ -147,7 +116,7 @@ export function useWorkingTree({
           reportError(errorMessage(error));
       }
     },
-    [selectedId, snapshot, reportError, selectedIdRef],
+    [selectedId, ensureSnapshot, reportError, selectedIdRef],
   );
 
   const closeDiff = useCallback(() => {
@@ -171,8 +140,7 @@ export function useWorkingTree({
       const detail = detailRequest.current;
       const repositoryId = selectedIdRef.current;
       if (!repositoryId) return;
-      const includeIgnored = snapshotRef.current?.files.some((file) => file.ignored) ?? false;
-      const nextSnapshot = snapshot ?? (await refreshStatus(repositoryId, includeIgnored));
+      const nextSnapshot = snapshot ?? (await ensureSnapshot(repositoryId));
       if (
         !nextSnapshot ||
         selectedIdRef.current !== repositoryId ||
@@ -204,7 +172,7 @@ export function useWorkingTree({
           reportError(errorMessage(error));
       }
     },
-    [refreshStatus, reportError, selectedIdRef],
+    [ensureSnapshot, reportError, selectedIdRef],
   );
 
   const openRevision = useCallback(
@@ -274,8 +242,6 @@ export function useWorkingTree({
 
   return {
     branchComparison,
-    snapshot,
-    setSnapshot,
     diff,
     companionDiff,
     diffSnapshotId,
@@ -287,8 +253,6 @@ export function useWorkingTree({
     diffIsFile,
     ignoreWhitespace,
     toggleWhitespace,
-    statusRequest,
-    refreshStatus,
     reloadOpenDiff,
     openDiff,
     closeDiff,

@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { api, type DiffFile, type FileChange } from "../api";
 import { useWorkingTree } from "./useWorkingTree";
 
-vi.mock("../api", () => ({ api: { getDiff: vi.fn(), getStatus: vi.fn() } }));
+vi.mock("../api", () => ({ api: { getDiff: vi.fn() } }));
 const file = (path: string): FileChange => ({
   path,
   originalPath: null,
@@ -35,21 +35,18 @@ it("ignores an older file diff after another file is selected and refreshes meta
       }),
     )
     .mockResolvedValue(diff("new.ts"));
-  const reportError = vi.fn(),
-    selectedIdRef = { current: 1 },
-    setRepositoriesRef = { current: vi.fn() };
+  const reportError = vi.fn();
+  const selectedIdRef = { current: 1 };
+  const ensureSnapshot = async () => ({
+    id: 1,
+    repositoryId: 1,
+    headOid: "head",
+    files: [file("old.ts"), file("new.ts")],
+  });
   const { result } = renderHook(() =>
-    useWorkingTree({ reportError, selectedId: 1, selectedIdRef, setRepositoriesRef }),
+    useWorkingTree({ reportError, selectedId: 1, selectedIdRef, ensureSnapshot }),
   );
-  act(() =>
-    result.current.setSnapshot({
-      id: 1,
-      repositoryId: 1,
-      headOid: "head",
-      files: [file("old.ts"), file("new.ts")],
-    }),
-  );
-  act(() => {
+  await act(async () => {
     void result.current.openDiff(file("old.ts"));
   });
   await act(async () => {
@@ -74,25 +71,16 @@ it("ignores an older file diff after another file is selected and refreshes meta
 
 it("refetches the open diff with the whitespace flag after toggling", async () => {
   vi.mocked(api.getDiff).mockResolvedValue(diff("new.ts"));
-  vi.mocked(api.getStatus).mockResolvedValue({
-    id: 2,
+  const ensureSnapshot = vi.fn().mockResolvedValue({
+    id: 1,
     repositoryId: 1,
     headOid: "head",
     files: [file("new.ts")],
   });
-  const reportError = vi.fn(),
-    selectedIdRef = { current: 1 },
-    setRepositoriesRef = { current: vi.fn() };
+  const reportError = vi.fn();
+  const selectedIdRef = { current: 1 };
   const { result } = renderHook(() =>
-    useWorkingTree({ reportError, selectedId: 1, selectedIdRef, setRepositoriesRef }),
-  );
-  act(() =>
-    result.current.setSnapshot({
-      id: 1,
-      repositoryId: 1,
-      headOid: "head",
-      files: [file("new.ts")],
-    }),
+    useWorkingTree({ reportError, selectedId: 1, selectedIdRef, ensureSnapshot }),
   );
   await act(async () => {
     await result.current.openDiff(file("new.ts"));
@@ -101,6 +89,6 @@ it("refetches the open diff with the whitespace flag after toggling", async () =
   await act(async () => {
     result.current.toggleWhitespace();
   });
-  await waitFor(() => expect(api.getDiff).toHaveBeenLastCalledWith(1, 2, "new.ts", false, true));
+  await waitFor(() => expect(api.getDiff).toHaveBeenLastCalledWith(1, 1, "new.ts", false, true));
   expect(result.current.ignoreWhitespace).toBe(true);
 });

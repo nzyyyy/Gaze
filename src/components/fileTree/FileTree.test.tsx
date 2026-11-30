@@ -1,9 +1,10 @@
-import { createRef, type Ref } from "react";
+import { createRef, type ComponentProps, type Ref } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DirectoryListing, DirEntry, Project } from "../../lib/types";
 import type { FileChange } from "../../git/models";
+import { useGitRepositories } from "../../git/hooks/useGitRepositories";
 import { resolveShortcuts } from "../../lib/shortcuts";
 
 const apiMock = vi.hoisted(() => ({
@@ -15,7 +16,7 @@ const apiMock = vi.hoisted(() => ({
 }));
 const gitApiMock = vi.hoisted(() => ({
   context: vi.fn(),
-  getStatus: vi.fn(),
+  refreshRepository: vi.fn(),
   onRepositoryChange: vi.fn(),
 }));
 vi.mock("../../lib/platform/api", () => ({ api: apiMock }));
@@ -34,7 +35,20 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }));
 
-import { FileTree, type FileTreeHandle } from "./FileTree";
+import { FileTree as Tree, type FileTreeHandle } from "./FileTree";
+
+function FileTree({
+  active,
+  ...props
+}: Omit<ComponentProps<typeof Tree>, "git"> & { active: boolean }) {
+  const git = useGitRepositories(props.projects, active, null);
+  return <Tree {...props} git={git} />;
+}
+
+const gitStatus = (id: number, files: unknown[]) => ({
+  summary: { id, kind: "workTree" },
+  snapshot: { id, repositoryId: id, files },
+});
 
 const project = { id: "p1", name: "Demo", root: "/demo" };
 const entry = (path: string, isDir = false, isSymlink = false, ignored = false): DirEntry => ({
@@ -719,16 +733,16 @@ describe("FileTree operations", () => {
       deletions: 0,
       ...overrides,
     });
-    gitApiMock.getStatus.mockResolvedValue({
-      files: [
+    gitApiMock.refreshRepository.mockResolvedValue(
+      gitStatus(1, [
         change("readme.md", { staged: true, unstaged: false }),
         change("src/new.ts", { kind: "untracked" }),
         change("src/edit.ts", { staged: true }),
         change("src/conflict.ts", { conflict: true, kind: "conflicted" }),
         change("src/renamed.ts", { kind: "renamed", originalPath: "src/old.ts" }),
         change("src/deleted.ts", { kind: "deleted" }),
-      ],
-    });
+      ]),
+    );
     listings.src = [
       entry("src/new.ts"),
       entry("src/edit.ts"),
@@ -771,7 +785,7 @@ describe("FileTree operations", () => {
       "aria-selected",
       "false",
     );
-    gitApiMock.getStatus.mockResolvedValue({ files: [] });
+    gitApiMock.refreshRepository.mockResolvedValue(gitStatus(1, []));
     act(() => onChange(1));
     await waitFor(() =>
       expect(document.querySelectorAll('[role="treeitem"][class*="git-"]')).toHaveLength(0),
@@ -889,9 +903,11 @@ describe("FileTree refresh", () => {
       repository: { id: id === "p1" ? 1 : 2, kind: "workTree" },
       projectPrefix: "",
     }));
-    gitApiMock.getStatus.mockImplementation(async (id: number) => ({
-      files: [{ path: id === 1 ? "first.ts" : "second.ts", kind: id === 1 ? "modified" : "added" }],
-    }));
+    gitApiMock.refreshRepository.mockImplementation(async (id: number) =>
+      gitStatus(id, [
+        { path: id === 1 ? "first.ts" : "second.ts", kind: id === 1 ? "modified" : "added" },
+      ]),
+    );
     apiMock.listDirectory.mockImplementation(async (id: string, path: string) => ({
       projectId: id,
       path,
@@ -911,7 +927,7 @@ describe("FileTree refresh", () => {
     expect(screen.getByText("Demo").closest(".tree-row")).toHaveClass("git-modified");
     await userEvent.setup().click(screen.getByRole("button", { name: "折叠 Demo" }));
     expect(screen.getByText("Demo").closest(".tree-row")).toHaveClass("git-modified");
-    expect(gitApiMock.getStatus).toHaveBeenCalledTimes(2);
+    expect(gitApiMock.refreshRepository).toHaveBeenCalledTimes(2);
   });
 
   it("reloads cached nested listings on a whole-project refresh", async () => {
@@ -990,12 +1006,12 @@ describe("FileTree refresh", () => {
       repository: { id: 1, kind: "workTree" },
       projectPrefix: "",
     });
-    gitApiMock.getStatus.mockResolvedValue({ files: [] });
+    gitApiMock.refreshRepository.mockResolvedValue(gitStatus(1, []));
     const base = props();
     const { rerender } = render(<FileTree {...base} active={false} refresh={idle} />);
     await waitFor(() => expect(apiMock.listDirectory).toHaveBeenCalled());
-    expect(gitApiMock.getStatus).not.toHaveBeenCalled();
+    expect(gitApiMock.refreshRepository).not.toHaveBeenCalled();
     rerender(<FileTree {...base} active refresh={idle} />);
-    await waitFor(() => expect(gitApiMock.getStatus).toHaveBeenCalledWith(1, false));
+    await waitFor(() => expect(gitApiMock.refreshRepository).toHaveBeenCalledWith(1));
   });
 });

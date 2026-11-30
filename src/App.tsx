@@ -98,6 +98,8 @@ import { useEditorNavigation } from "./editor/useEditorNavigation";
 import { basename, errorMessage, normalizePath, parentPath, tabKey } from "./lib/utils";
 import { fileDropTarget } from "./lib/workspace/fileDrop";
 import { useAutoHideScrollbars } from "./lib/ui/useAutoHideScrollbars";
+import { GitProjectList } from "./git/components/GitProjectList";
+import { useGitRepositories } from "./git/hooks/useGitRepositories";
 import { useProjectBranch } from "./git/hooks/useProjectBranch";
 import type { EditorDiffSnapshot } from "./git/diff/EditorDiff";
 import { useReplacement } from "./lib/search/useReplacement";
@@ -243,9 +245,7 @@ export default function App() {
   const [symbolRefreshToken, setSymbolRefreshToken] = useState(0);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const gitOpen = sidebarView === "git";
-  const [gitSidebar, setGitSidebar] = useState<HTMLDivElement | null>(null);
   const [gitMounted, setGitMounted] = useState(false);
-  const [gitPreload, setGitPreload] = useState<{ id: string; root: string } | null>(null);
   const [gitProjectRoots, setGitProjectRoots] = useState<Record<string, string>>({});
   const toastTimer = useRef<number | null>(null);
   const editorsRef = useRef(new Map<string, CodeReaderHandle>());
@@ -1738,7 +1738,6 @@ export default function App() {
       return;
     const { id, root } = defaultGitProject;
     const preload = () => {
-      setGitPreload({ id, root });
       setGitProjectRoots((current) => ({ ...current, [id]: root }));
       setGitMounted(true);
     };
@@ -1756,7 +1755,12 @@ export default function App() {
         project.id ===
         (gitOpen ? snapshot.activeProjectId : (activeTab?.projectId ?? snapshot.activeProjectId)),
     ) ?? null;
-  const currentBranch = useProjectBranch(currentProject);
+  const git = useGitRepositories(
+    snapshot?.projects ?? [],
+    sidebarView === "files" || gitOpen,
+    currentProject,
+  );
+  const currentBranch = useProjectBranch(git, currentProject);
 
   useEffect(() => {
     if (!gitOpen || !currentProject) return;
@@ -2385,10 +2389,10 @@ export default function App() {
             <section className="sidebar-view" hidden={sidebarView !== "files"}>
               <FileTree
                 ref={fileTreeRef}
+                git={git}
                 projects={snapshot?.projects ?? []}
                 activeProjectId={snapshot?.activeProjectId ?? null}
                 activeFilePath={activeTab?.path ?? null}
-                active={sidebarView === "files"}
                 shortcutBindings={shortcutBindings}
                 refresh={treeRefresh}
                 initialOpenProjects={initialSession.tree.openProjects}
@@ -2420,7 +2424,16 @@ export default function App() {
               />
             </section>
             <section className="sidebar-view" hidden={sidebarView !== "git"}>
-              <div className="git-sidebar-target" ref={setGitSidebar} />
+              <div className="git-sidebar-target">
+                {gitMounted && (
+                  <GitProjectList
+                    git={git}
+                    projects={snapshot?.projects ?? []}
+                    selectedProjectId={currentProject?.id}
+                    onSelect={handleOpenProject}
+                  />
+                )}
+              </div>
             </section>
             <section className="sidebar-view symbols-view" hidden={sidebarView !== "symbols"}>
               {referenceResults && (
@@ -2547,11 +2560,8 @@ export default function App() {
                   <GitWorkspace
                     key={project ? JSON.stringify([project.id, project.root]) : "empty"}
                     project={project}
-                    projects={snapshot?.projects ?? []}
-                    sidebarContainer={gitSidebar}
-                    onSelectProject={handleOpenProject}
+                    git={git}
                     active={gitOpen && project?.id === currentProject?.id}
-                    preload={project?.id === gitPreload?.id && project?.root === gitPreload?.root}
                     prepareOperation={prepareGitOperation}
                     onOpenFile={openGitFile}
                     onOpenTerminal={() => setTerminalOpen(true)}

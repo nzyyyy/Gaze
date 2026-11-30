@@ -58,6 +58,7 @@ it("waits for confirmation and handles completion arriving before the invoke rep
   expect(prepare).toHaveBeenCalledWith("/repo", request);
   expect(api.startOperation).toHaveBeenCalledWith(1, request, true);
   expect(completed).toHaveBeenCalledWith("succeeded");
+  expect(refresh).toHaveBeenCalledWith(1);
   expect(result.current.busy).toBe(false);
 });
 
