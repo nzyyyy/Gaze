@@ -207,6 +207,8 @@ pnpm tauri dev
 
 默认停用。启用后在「设置 → 插件」打开 AI 配置，选择 OpenAI Responses、OpenAI Chat Completions 或 Anthropic Messages 协议，填写 HTTPS Base URL、模型 ID 和 API Key。开关打开但接口、模型 ID 或 API Key 未填全时，保存会提示补全并跳到 AI 配置页，不会静默关闭开关。`Cmd+Shift+Enter` 可立即请求；AI 灰字用 `Tab` 接受，列表候选仍用 `Enter` 接受，`Escape` 取消。
 
+启用后，点击编辑器状态栏终端左侧的「AI 补全」，可查看当前模型、调用次数、累计 Token、平均每次 Token 和平均调用耗时。用量按模型保存在应用内存中，重启后清零。调用次数统计实际发起的补全调用，兼容重试归入同一次调用，设置中的测试连接不计入。Token 以服务商返回值为准，平均耗时基于已返回结果的网络调用。
+
 补全仅发送光标前后最多 3000/1000 个 Unicode 字符、少量近期编辑及经路径安全检查的相关声明。忽略文件、常见凭据文件和越界符号链接不会发送；这不能替代对普通源码中敏感信息的人工审查。API Key 当前随偏好设置明文存储在本机 SQLite，不使用系统钥匙串。与输入匹配的建议和短期相关声明缓存在当前编辑器内存中，缓存不会写入 SQLite，切换文件或修改配置后清空。
 
 模型质量评测是显式忽略的合成样本测试，需要开发者自行设置 `GAZE_AI_EVAL_PROTOCOL`、`GAZE_AI_EVAL_URL`、`GAZE_AI_EVAL_MODEL`、`GAZE_AI_EVAL_API_KEY` 后运行 `cargo test --manifest-path src-tauri/Cargo.toml model_accuracy_evaluation -- --ignored --nocapture`。该命令会把测试 fixture 发送到所配置的云端接口，常规测试不执行此步骤。

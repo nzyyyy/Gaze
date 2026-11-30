@@ -6,6 +6,7 @@ import type { Preferences } from "../../lib/settings/preferences";
 import { shortcutLabel } from "../../lib/shortcuts";
 import type { EditorStatus } from "../../lib/types";
 import { useBuiltinFeature } from "../../plugins/runtime";
+import { AiCompletionStatus } from "./AiCompletionStatus";
 
 function DocumentLanguageStatus({
   tab,
@@ -59,6 +60,7 @@ export function WorkspaceStatusBar({
   const terminalLabel = terminalShortcut
     ? t("终端（{0}）", shortcutLabel(terminalShortcut))
     : t("终端");
+  const model = preferences.aiCompletion.model.trim();
   return (
     <footer className="statusbar" hidden={!preferences.showStatusBar}>
       <div className="status-left">
@@ -92,9 +94,12 @@ export function WorkspaceStatusBar({
         )}
       </div>
       <div className="status-right">
+        {preferences.showStatusBar && preferences.aiCompletionEnabled && (
+          <AiCompletionStatus key={model} model={model} />
+        )}
         {preferences.showTerminalButton && (
           <button
-            className="status-terminal"
+            className="statusbar-button status-terminal"
             onClick={onToggleTerminal}
             aria-pressed={terminalOpen}
             data-tooltip={terminalShortcut ? terminalLabel : undefined}

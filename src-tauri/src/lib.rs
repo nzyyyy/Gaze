@@ -398,6 +398,7 @@ pub fn run() {
             ai_completion::request_ai_completion,
             ai_completion::cancel_ai_completion,
             ai_completion::test_ai_completion,
+            ai_completion::get_ai_completion_usage,
             commands::files::list_directory,
             commands::files::create_entry,
             commands::files::move_entry,

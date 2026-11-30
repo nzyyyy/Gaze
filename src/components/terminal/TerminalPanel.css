@@ -171,28 +171,3 @@
   color: var(--text-faint);
   font-size: 12px;
 }
-
-.status-terminal {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: var(--radius-small);
-  background: transparent;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.status-terminal:hover {
-  color: var(--text);
-  background: var(--hover);
-}
-
-.status-terminal[aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--sidebar-active);
-}

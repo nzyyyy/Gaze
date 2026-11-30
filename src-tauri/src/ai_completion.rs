@@ -208,9 +208,49 @@ struct WindowRequest {
     active: Option<CancellationToken>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct ModelUsage {
+    calls: u64,
+    finished: u64,
+    elapsed_ms: u64,
+    reported: u64,
+    tokens: u64,
+}
+
+impl ModelUsage {
+    fn finish(&mut self, elapsed: Duration, tokens: Option<u64>) {
+        self.finished += 1;
+        self.elapsed_ms += elapsed.as_millis() as u64;
+        if let Some(tokens) = tokens {
+            self.reported += 1;
+            self.tokens = self.tokens.saturating_add(tokens);
+        }
+    }
+
+    fn snapshot(self) -> UsageSnapshot {
+        UsageSnapshot {
+            calls: self.calls,
+            total_tokens: (self.calls == 0 || self.reported != 0).then_some(self.tokens),
+            average_tokens: (self.reported != 0).then(|| self.tokens as f64 / self.reported as f64),
+            average_duration_ms: (self.finished != 0)
+                .then(|| self.elapsed_ms as f64 / self.finished as f64),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSnapshot {
+    calls: u64,
+    total_tokens: Option<u64>,
+    average_tokens: Option<f64>,
+    average_duration_ms: Option<f64>,
+}
+
 pub struct Completion {
     windows: Mutex<HashMap<String, WindowRequest>>,
     cooldown: Mutex<Cooldown>,
+    usage: Mutex<HashMap<String, ModelUsage>>,
     client: std::sync::OnceLock<Client>,
     /// Cleared when a provider rejects the "do not think" hints, so they are not resent.
     hints: AtomicBool,
@@ -221,6 +261,7 @@ impl Default for Completion {
         Self {
             windows: Mutex::new(HashMap::new()),
             cooldown: Mutex::new(Cooldown::default()),
+            usage: Mutex::new(HashMap::new()),
             client: std::sync::OnceLock::new(),
             hints: AtomicBool::new(true),
         }
@@ -467,6 +508,18 @@ fn reply_text(protocol: Protocol, value: &Value) -> Result<Option<String>, Failu
     Ok(Some(text))
 }
 
+fn reply_tokens(protocol: Protocol, value: &Value) -> Option<u64> {
+    let usage = &value["usage"];
+    match protocol {
+        Protocol::Responses | Protocol::ChatCompletions => usage["total_tokens"].as_u64(),
+        Protocol::Messages => usage["input_tokens"]
+            .as_u64()?
+            .checked_add(usage["output_tokens"].as_u64()?)?
+            .checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0))?
+            .checked_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0)),
+    }
+}
+
 fn normalize(text: &str, prefix: &str, suffix: &str) -> Option<String> {
     let raw = text.replace("\r\n", "\n").replace('\r', "\n");
     let fenced = raw.trim();
@@ -572,6 +625,7 @@ async fn complete_http(
     context: &Value,
     suffix: &str,
     hints: &AtomicBool,
+    tokens: &mut Option<u64>,
 ) -> Result<Option<String>, RequestError> {
     let key = config.api_key.as_str();
     let mut legacy_chat = false;
@@ -645,10 +699,9 @@ async fn complete_http(
             }
             return Err(Failure::Configuration.into());
         }
-        let text = reply_text(
-            config.protocol,
-            &parsed.map_err(|_| Failure::InvalidResponse)?,
-        )?;
+        let parsed = parsed.map_err(|_| Failure::InvalidResponse)?;
+        *tokens = reply_tokens(config.protocol, &parsed);
+        let text = reply_text(config.protocol, &parsed)?;
         return Ok(text.and_then(|text| {
             normalize(
                 &text,
@@ -764,15 +817,38 @@ async fn run_request(
         "language": request.language, "prefix": request.prefix, "suffix": request.suffix,
         "related": context,
     });
-    complete_http(
-        completion.http_client()?,
+    let client = completion.http_client()?;
+    let model = config.model.trim();
+    if let Ok(mut usage) = completion.usage.lock() {
+        usage.entry(model.to_owned()).or_default().calls += 1;
+    }
+    let started = Instant::now();
+    let mut tokens = None;
+    let result = complete_http(
+        client,
         &config,
         &endpoint,
         &input,
         &request.suffix,
         &completion.hints,
+        &mut tokens,
     )
-    .await
+    .await;
+    if let Ok(mut usage) = completion.usage.lock() {
+        if let Some(usage) = usage.get_mut(model) {
+            usage.finish(started.elapsed(), tokens);
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub fn get_ai_completion_usage(
+    state: State<'_, Arc<Completion>>,
+    model: &str,
+) -> Result<UsageSnapshot, Failure> {
+    let usage = state.usage.lock().map_err(|_| Failure::Unavailable)?;
+    Ok(usage.get(model).copied().unwrap_or_default().snapshot())
 }
 
 #[tauri::command]
@@ -885,11 +961,19 @@ pub async fn test_ai_completion(
         json!({"language": "Python", "prefix": "def double(x):\n    return x * ", "suffix": "\n"});
     tokio::time::timeout(MANUAL_DEADLINE, async {
         let client = state.http_client().map_err(|e| e.kind)?;
-        complete_http(client, &config, &endpoint, &body, "\n", &state.hints)
-            .await
-            .map_err(|e| e.kind)?
-            .map(|_| ())
-            .ok_or(Failure::InvalidResponse)
+        complete_http(
+            client,
+            &config,
+            &endpoint,
+            &body,
+            "\n",
+            &state.hints,
+            &mut None,
+        )
+        .await
+        .map_err(|e| e.kind)?
+        .map(|_| ())
+        .ok_or(Failure::InvalidResponse)
     })
     .await
     .unwrap_or(Err(Failure::Timeout))

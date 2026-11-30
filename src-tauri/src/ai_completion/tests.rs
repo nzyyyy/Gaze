@@ -73,21 +73,28 @@ fn mock_http(status: &str, headers: &str, body: &str) -> (Url, std::thread::Join
 #[tokio::test]
 async fn maps_each_http_protocol_and_authenticates_directly() {
     let client = Completion::default();
-    for (protocol, body, max_tokens) in [
+    for (protocol, body, max_tokens, expected_tokens) in [
         (
             Protocol::Responses,
-            json!({"output": [{"content": [{"type": "output_text", "text": "  x"}]}]}),
+            json!({"output": [{"content": [{"type": "output_text", "text": "  x"}]}],
+                   "usage": {"total_tokens": 12}}),
             "max_output_tokens",
+            Some(12),
         ),
         (
             Protocol::ChatCompletions,
-            json!({"choices": [{"message": {"content": "  x"}, "finish_reason": "stop"}]}),
+            json!({"choices": [{"message": {"content": "  x"}, "finish_reason": "stop"}],
+                   "usage": {"total_tokens": 14}}),
             "max_completion_tokens",
+            Some(14),
         ),
         (
             Protocol::Messages,
-            json!({"content": [{"type": "text", "text": "  x"}], "stop_reason": "end_turn"}),
+            json!({"content": [{"type": "text", "text": "  x"}], "stop_reason": "end_turn",
+                   "usage": {"input_tokens": 8, "output_tokens": 3, "cache_creation_input_tokens": 5,
+                             "cache_read_input_tokens": 6}}),
             "max_tokens",
+            Some(22),
         ),
     ] {
         let (endpoint, server) = mock_http("200 OK", "", &body.to_string());
@@ -99,6 +106,7 @@ async fn maps_each_http_protocol_and_authenticates_directly() {
         };
         let context = json!({"language": "Rust", "prefix": "fn f() {", "suffix": "}"});
         let hints = AtomicBool::new(true);
+        let mut tokens = None;
         let result = complete_http(
             client.http_client().unwrap(),
             &config,
@@ -106,10 +114,12 @@ async fn maps_each_http_protocol_and_authenticates_directly() {
             &context,
             "}",
             &hints,
+            &mut tokens,
         )
         .await
         .unwrap();
         assert_eq!(result.as_deref(), Some("  x"));
+        assert_eq!(tokens, expected_tokens);
         let request = server.join().unwrap();
         let (head, data) = request.split_once("\r\n\r\n").unwrap();
         assert!(head.starts_with("POST /complete HTTP/"));
@@ -182,6 +192,7 @@ async fn classifies_authentication_rate_limits_and_redirects() {
             &json!({}),
             "",
             &hints,
+            &mut None,
         )
         .await
         .unwrap_err();
@@ -222,6 +233,7 @@ async fn drops_reasoning_hints_when_the_provider_rejects_them() {
         &json!({"prefix": "fn f() {"}),
         "",
         &hints,
+        &mut None,
     )
     .await
     .unwrap();
@@ -270,6 +282,7 @@ async fn retries_legacy_chat_token_limit_without_dropping_reasoning_hints() {
         &json!({"prefix": "const answer = ", "suffix": ";"}),
         ";",
         &hints,
+        &mut None,
     )
     .await
     .unwrap();
@@ -286,6 +299,30 @@ async fn retries_legacy_chat_token_limit_without_dropping_reasoning_hints() {
     assert_eq!(bodies[1]["max_tokens"], 256);
     assert!(bodies[1].get("max_completion_tokens").is_none());
     assert_eq!(bodies[1]["reasoning_effort"], "minimal");
+}
+
+#[test]
+fn usage_averages_use_only_available_samples() {
+    let empty = ModelUsage::default().snapshot();
+    assert_eq!(empty.calls, 0);
+    assert_eq!(empty.total_tokens, Some(0));
+    assert_eq!(empty.average_tokens, None);
+    assert_eq!(empty.average_duration_ms, None);
+
+    let mut usage = ModelUsage {
+        calls: 4,
+        ..ModelUsage::default()
+    };
+    usage.finish(Duration::from_millis(120), None);
+    assert_eq!(usage.snapshot().total_tokens, None);
+    usage.finish(Duration::from_millis(240), Some(500));
+    usage.finish(Duration::from_millis(300), Some(701));
+
+    let snapshot = usage.snapshot();
+    assert_eq!(snapshot.calls, 4);
+    assert_eq!(snapshot.total_tokens, Some(1201));
+    assert_eq!(snapshot.average_tokens, Some(600.5));
+    assert_eq!(snapshot.average_duration_ms, Some(220.0));
 }
 
 #[test]
@@ -721,7 +758,15 @@ async fn model_accuracy_evaluation() {
             let start = Instant::now();
             let result = tokio::time::timeout(
                 AUTO_DEADLINE,
-                complete_http(client, &config, &endpoint, &input, case.suffix, &hints),
+                complete_http(
+                    client,
+                    &config,
+                    &endpoint,
+                    &input,
+                    case.suffix,
+                    &hints,
+                    &mut None,
+                ),
             )
             .await;
             elapsed.push(start.elapsed().as_millis());

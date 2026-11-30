@@ -41,6 +41,13 @@ export type AiCompletionReply =
   | { type: "empty" }
   | { type: "error"; kind: AiCompletionFailure; retryAfterMs?: number };
 
+export interface AiCompletionUsage {
+  calls: number;
+  totalTokens: number | null;
+  averageTokens: number | null;
+  averageDurationMs: number | null;
+}
+
 export function aiCompletionError(error: unknown): string {
   switch (error) {
     case "configuration":
