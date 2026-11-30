@@ -18,6 +18,8 @@ import {
 } from "react";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import type { Text } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -47,6 +49,7 @@ import { errorMessage } from "../../lib/utils";
 import type { MarkdownPreviewRequest } from "../../editor/types";
 import { useMarkdownRenderers } from "../../plugins/runtime";
 import { ExternalCodeBlock } from "./ExternalCodeBlock";
+import { useMarkdownScrollSync } from "./markdownScrollSync";
 import { useMarkdownMath } from "../../plugins/markdown-math";
 
 const HEADING_PREFIX = "gaze-markdown-";
@@ -66,6 +69,26 @@ const rehypePlugins: NonNullable<React.ComponentProps<typeof Markdown>["rehypePl
   rehypeSanitize,
   [rehypeSlug, { prefix: HEADING_PREFIX }],
 ];
+
+function markSourceBlocks() {
+  return (tree: Parameters<ReturnType<typeof rehypeRaw>>[0]) => {
+    tree.children.forEach((node, index) => {
+      const offset = node.position?.start.offset;
+      if (node.type !== "element" || offset === undefined) return;
+      if (node.tagName === "pre" || node.tagName === "img" || node.tagName === "a") {
+        // Math and custom renderers may replace these elements entirely.
+        tree.children[index] = {
+          type: "element",
+          tagName: "div",
+          properties: { className: ["markdown-source-block"], dataSourceOffset: offset },
+          children: [node],
+        };
+      } else {
+        node.properties.dataSourceOffset = offset;
+      }
+    });
+  };
+}
 
 for (const language of [
   bash,
@@ -235,6 +258,9 @@ interface MarkdownPreviewProps {
   projectId: string;
   documentPath: string;
   active: boolean;
+  split?: boolean;
+  sourceView?: EditorView | null;
+  sourceDocument?: Text | null;
   mermaidEnabled?: boolean;
   markdownMathEnabled?: boolean;
   request?: MarkdownPreviewRequest | null;
@@ -244,10 +270,12 @@ interface MarkdownPreviewProps {
 
 function MarkdownOutline({
   content,
+  compact,
   rootRef,
   onNavigate,
 }: {
   content: string;
+  compact: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   onNavigate: (fragment: string) => void;
 }) {
@@ -256,7 +284,7 @@ function MarkdownOutline({
   const asideRef = useRef<HTMLElement>(null);
   const resizerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; x: number; width: number } | null>(null);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(!compact);
   const [width, setWidth] = useState(rememberedOutlineWidth);
   const [maxWidth, setMaxWidth] = useState(OUTLINE_MAX_WIDTH);
   const [headings, setHeadings] = useState<{ id: string; text: string; level: number }[]>([]);
@@ -316,12 +344,15 @@ function MarkdownOutline({
   }, [content, rootRef]);
 
   useLayoutEffect(() => {
-    resize(widthRef.current);
     const fit = () => resize(widthRef.current);
-    window.addEventListener("resize", fit);
+    const layout = asideRef.current?.parentElement;
+    if (!layout) return;
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(layout);
     window.addEventListener("blur", stop);
     return () => {
-      window.removeEventListener("resize", fit);
+      observer.disconnect();
       window.removeEventListener("blur", stop);
     };
   }, [resize, stop, headings.length]);
@@ -434,6 +465,9 @@ export default function MarkdownPreview({
   projectId,
   documentPath,
   active,
+  split = false,
+  sourceView = null,
+  sourceDocument = null,
   mermaidEnabled = DEFAULT_PREFERENCES.mermaidEnabled,
   markdownMathEnabled = DEFAULT_PREFERENCES.markdownMathEnabled,
   request,
@@ -442,6 +476,8 @@ export default function MarkdownPreview({
 }: MarkdownPreviewProps) {
   useLanguage();
   const rootRef = useRef<HTMLDivElement>(null);
+  const lastRequest = useRef<MarkdownPreviewRequest | null>(null);
+  const pauseScrollSync = useMarkdownScrollSync(rootRef, sourceView, sourceDocument, split);
   const renderers = useMarkdownRenderers(mermaidEnabled);
   const math = useMarkdownMath(markdownMathEnabled);
   const scrollToFragment = useCallback(
@@ -449,20 +485,25 @@ export default function MarkdownPreview({
       const root = rootRef.current;
       if (!root) return;
       if (!fragment) {
+        pauseScrollSync();
         root.scrollTop = 0;
         return;
       }
       const target = Array.from(root.querySelectorAll<HTMLElement>("[id]")).find(
         (element) => element.id === fragment || element.id === HEADING_PREFIX + fragment,
       );
-      if (target) target.scrollIntoView({ block: "start" });
-      else onNotice(t("没有找到链接指向的标题。"));
+      if (target) {
+        pauseScrollSync();
+        target.scrollIntoView({ block: "start" });
+      } else onNotice(t("没有找到链接指向的标题。"));
     },
-    [onNotice],
+    [onNotice, pauseScrollSync],
   );
 
   useEffect(() => {
-    if (active && request?.fragment != null) scrollToFragment(request.fragment);
+    if (!active || request?.fragment == null || request === lastRequest.current) return;
+    lastRequest.current = request;
+    scrollToFragment(request.fragment);
   }, [active, request, content, scrollToFragment]);
 
   const [, setTrustRevision] = useState(0);
@@ -474,7 +515,13 @@ export default function MarkdownPreview({
 
   return (
     <div className="markdown-preview-layout">
-      <MarkdownOutline content={content} rootRef={rootRef} onNavigate={scrollToFragment} />
+      <MarkdownOutline
+        key={split ? "split" : "preview"}
+        compact={split}
+        content={content}
+        rootRef={rootRef}
+        onNavigate={scrollToFragment}
+      />
       <div
         className="markdown-preview"
         ref={rootRef}
@@ -485,6 +532,7 @@ export default function MarkdownPreview({
         <CodeBlockRenderers value={renderers}>
           <MarkdownBody
             content={content}
+            split={split}
             projectId={projectId}
             documentPath={documentPath}
             math={math}
@@ -502,6 +550,7 @@ export default function MarkdownPreview({
 
 const MarkdownBody = memo(function MarkdownBody({
   content,
+  split,
   projectId,
   documentPath,
   math,
@@ -510,14 +559,20 @@ const MarkdownBody = memo(function MarkdownBody({
   scrollToFragment,
   remoteTrusted,
   onTrustRemote,
-}: Omit<MarkdownPreviewProps, "active" | "mermaidEnabled" | "markdownMathEnabled" | "request"> & {
+}: Pick<
+  MarkdownPreviewProps,
+  "content" | "split" | "projectId" | "documentPath" | "onOpenFile" | "onNotice"
+> & {
   math?: ReturnType<typeof useMarkdownMath>;
   scrollToFragment: (fragment: string) => void;
   remoteTrusted: boolean;
   onTrustRemote: () => void;
 }) {
   const remark = useMemo(() => (math ? [...remarkPlugins, math.remark] : remarkPlugins), [math]);
-  const rehype = useMemo(() => (math ? [...rehypePlugins, math.rehype] : rehypePlugins), [math]);
+  const rehype = useMemo(
+    () => [...rehypePlugins, ...(split ? [markSourceBlocks] : []), ...(math ? [math.rehype] : [])],
+    [math, split],
+  );
   let imageIndex = 0;
   const components: Components = {
     img: ({ src, alt, title }) => {

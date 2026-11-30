@@ -43,6 +43,7 @@ vi.mock("../../plugins/ai-completion-api", () => ({
 }));
 
 beforeEach(() => {
+  localStorage.removeItem("gaze:layout");
   gitApiMock.getFileBase.mockResolvedValue(null);
   gitApiMock.onRepositoryChange.mockResolvedValue(() => {});
   apiMock.readRecovery.mockResolvedValue(null);
@@ -1164,6 +1165,69 @@ describe("CodeReader editing", () => {
     expect(document.querySelector(".cm-search")).not.toBeNull();
   });
 
+  it("edits in either Markdown split direction and keeps both size preferences", async () => {
+    const user = userEvent.setup();
+    const { props, ref, rerender } = renderReader({
+      filename: "README.md",
+      content: "# Original\n",
+      preferences: { ...DEFAULT_PREFERENCES, autoSave: false },
+    });
+    const editor = await editorContent();
+    const view = EditorView.findFromDOM(editor)!;
+    const surface = editor.closest(".editor-surface-wrap");
+    expect(surface).toHaveClass("has-minimap");
+    expect(view.dom.querySelector(".code-minimap")).toBeInTheDocument();
+    const split = screen.getByRole("button", { name: "编辑与预览" });
+    await user.click(split);
+    expect(split).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("heading", { name: "Original" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "展开目录" })).toBeInTheDocument();
+    expect(surface).not.toHaveAttribute("hidden");
+    expect(surface).not.toHaveClass("has-minimap");
+    expect(view.dom.querySelector(".code-minimap")).toBeNull();
+
+    const width = () => screen.getByRole("separator", { name: "调整 Markdown 分栏宽度" });
+    expect(width()).toHaveAttribute("aria-orientation", "vertical");
+    fireEvent.keyDown(width(), { key: "ArrowLeft" });
+    await user.click(screen.getByRole("button", { name: "切换为上下分栏" }));
+    const height = screen.getByRole("separator", { name: "调整 Markdown 分栏高度" });
+    expect(height).toHaveAttribute("aria-orientation", "horizontal");
+    expect(view.dom.querySelector(".code-minimap")).toBeNull();
+    fireEvent.keyDown(height, { key: "ArrowDown" });
+    expect(height).toHaveAttribute("aria-valuenow", "55");
+    act(() => {
+      view.dispatch({ changes: { from: 0, insert: "## Draft\n\n" }, selection: { anchor: 4 } });
+    });
+    expect(await screen.findByRole("heading", { name: "Draft" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "切换为左右分栏" }));
+    expect(width()).toHaveAttribute("aria-valuenow", "45");
+    expect(EditorView.findFromDOM(editor)).toBe(view);
+    expect(view.state.selection.main.anchor).toBe(4);
+    act(() => expect(undo(view)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Draft" })).toBeNull());
+    expect(ref.current!.getText()).toBe("# Original\n");
+
+    act(() => ref.current!.openFileSearch());
+    expect(view.dom.querySelector(".cm-search")).not.toBeNull();
+    rerender(
+      <CodeReader
+        {...props}
+        reveal={{ line: 0, character: 2, endLine: 0, endCharacter: 2, nonce: 1 }}
+      />,
+    );
+    expect(view.state.selection.main.anchor).toBe(2);
+    expect(split).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "切换为上下分栏" }));
+    expect(screen.getByRole("separator", { name: "调整 Markdown 分栏高度" })).toHaveAttribute(
+      "aria-valuenow",
+      "55",
+    );
+    await user.click(screen.getByRole("button", { name: "源码" }));
+    expect(surface).toHaveClass("has-minimap");
+    expect(view.dom.querySelector(".code-minimap")).toBeInTheDocument();
+  });
+
   it("opens Markdown insert commands on slash and undoes a keyboard insertion independently", async () => {
     const { ref } = renderReader({ filename: "README.MD", content: "" });
     const view = await markdownEditor(0);
@@ -1617,7 +1681,7 @@ describe("CodeReader editing", () => {
     const user = userEvent.setup();
     const first = renderReader({ filename: "one.md", content: "# One\n" });
     await waitFor(() => expect(first.container.querySelector(".cm-content")).not.toBeNull());
-    await user.click(within(first.container).getByRole("button", { name: "预览" }));
+    await user.click(within(first.container).getByRole("button", { name: "编辑与预览" }));
     expect(
       await within(first.container).findByRole("heading", { name: "One" }),
     ).toBeInTheDocument();
@@ -1626,7 +1690,9 @@ describe("CodeReader editing", () => {
       "aria-pressed",
       "true",
     );
-    expect(within(first.container).getByRole("button", { name: "预览" })).toHaveAttribute(
+    first.rerender(<CodeReader {...first.props} active={false} />);
+    first.rerender(<CodeReader {...first.props} active />);
+    expect(within(first.container).getByRole("button", { name: "编辑与预览" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -1645,6 +1711,7 @@ describe("CodeReader editing", () => {
       const view = EditorView.findFromDOM(await editorContent())!;
       expect(view.dom.querySelector(".cm-indent-guides")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "预览" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "编辑与预览" })).toBeDisabled();
       expect(screen.getByText("大文件或超长行文件仅支持源码阅读")).toBeInTheDocument();
     },
   );

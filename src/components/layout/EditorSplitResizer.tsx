@@ -9,34 +9,54 @@ const MIN_PANE_WIDTH = 240;
 export function EditorSplitResizer({
   layoutKey = "editorSplitRatio",
   label = t("调整左右编辑区宽度"),
+  orientation = "vertical",
 }: {
-  layoutKey?: "editorSplitRatio" | "gitHistorySplitRatio";
+  layoutKey?:
+    | "editorSplitRatio"
+    | "gitHistorySplitRatio"
+    | "markdownSideBySideRatio"
+    | "markdownStackedRatio";
   label?: string;
+  orientation?: "vertical" | "horizontal";
 } = {}) {
   useLanguage();
+  const stacked = orientation === "horizontal";
   const separatorRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ pointerId: number; x: number; ratio: number; width: number } | null>(
-    null,
-  );
+  const dragRef = useRef<{
+    pointerId: number;
+    start: number;
+    ratio: number;
+    size: number;
+  } | null>(null);
   const [ratio, setRatio] = useState(() => readLayout()[layoutKey]);
   const [minRatio, setMinRatio] = useState(0);
   const ratioRef = useRef(ratio);
 
-  const resize = useCallback((value: number) => {
-    const panes = separatorRef.current?.parentElement;
-    if (!panes) return;
-    const width = Math.max(
-      1,
-      (panes.getBoundingClientRect().width || window.innerWidth) - HANDLE_WIDTH,
-    );
-    const min = Math.min(0.5, MIN_PANE_WIDTH / width);
-    const next = Math.max(min, Math.min(1 - min, value));
-    panes.style.setProperty("--editor-primary-size", `${next}fr`);
-    panes.style.setProperty("--editor-secondary-size", `${1 - next}fr`);
-    ratioRef.current = next;
-    setRatio(next);
-    setMinRatio(min);
-  }, []);
+  const paneSize = useCallback(
+    (panes: HTMLElement) => {
+      const bounds = panes.getBoundingClientRect();
+      const size = stacked
+        ? bounds.height || window.innerHeight
+        : bounds.width || window.innerWidth;
+      return Math.max(1, size - HANDLE_WIDTH);
+    },
+    [stacked],
+  );
+
+  const resize = useCallback(
+    (value: number) => {
+      const panes = separatorRef.current?.parentElement;
+      if (!panes) return;
+      const min = Math.min(0.5, (stacked ? 160 : MIN_PANE_WIDTH) / paneSize(panes));
+      const next = Math.max(min, Math.min(1 - min, value));
+      panes.style.setProperty("--editor-primary-size", `${next}fr`);
+      panes.style.setProperty("--editor-secondary-size", `${1 - next}fr`);
+      ratioRef.current = next;
+      setRatio(next);
+      setMinRatio(min);
+    },
+    [paneSize, stacked],
+  );
 
   const stop = useCallback(() => {
     const drag = dragRef.current;
@@ -77,7 +97,7 @@ export function EditorSplitResizer({
       className="editor-split-resizer"
       role="separator"
       aria-label={label}
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-valuemin={Math.round(minRatio * 100)}
       aria-valuemax={Math.round((1 - minRatio) * 100)}
       aria-valuenow={Math.round(ratio * 100)}
@@ -87,20 +107,21 @@ export function EditorSplitResizer({
         event.preventDefault();
         event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
-        const width =
-          event.currentTarget.parentElement!.getBoundingClientRect().width || window.innerWidth;
+        const panes = event.currentTarget.parentElement!;
         dragRef.current = {
           pointerId: event.pointerId,
-          x: event.clientX,
+          start: stacked ? event.clientY : event.clientX,
           ratio,
-          width: Math.max(1, width - HANDLE_WIDTH),
+          size: paneSize(panes),
         };
-        event.currentTarget.parentElement!.classList.add("is-resizing-editor");
+        panes.classList.add("is-resizing-editor");
       }}
       onPointerMove={(event) => {
         const drag = dragRef.current;
-        if (drag?.pointerId === event.pointerId)
-          resize(drag.ratio + (event.clientX - drag.x) / drag.width);
+        if (drag?.pointerId === event.pointerId) {
+          const position = stacked ? event.clientY : event.clientX;
+          resize(drag.ratio + (position - drag.start) / drag.size);
+        }
       }}
       onPointerUp={(event) => {
         if (dragRef.current?.pointerId === event.pointerId) stop();
@@ -109,9 +130,9 @@ export function EditorSplitResizer({
       onLostPointerCapture={stop}
       onKeyDown={(event) => {
         const next =
-          event.key === "ArrowLeft"
+          event.key === (stacked ? "ArrowUp" : "ArrowLeft")
             ? ratio - 0.05
-            : event.key === "ArrowRight"
+            : event.key === (stacked ? "ArrowDown" : "ArrowRight")
               ? ratio + 0.05
               : event.key === "Home"
                 ? minRatio

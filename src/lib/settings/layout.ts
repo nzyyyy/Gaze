@@ -6,6 +6,9 @@ export interface Layout {
   outputHeight: number;
   editorSplitRatio: number;
   gitHistorySplitRatio: number;
+  markdownSplitDirection: "sideBySide" | "stacked";
+  markdownSideBySideRatio: number;
+  markdownStackedRatio: number;
 }
 
 const KEY = "gaze:layout";
@@ -23,6 +26,9 @@ export const DEFAULT_LAYOUT: Layout = {
   outputHeight: 170,
   editorSplitRatio: 0.5,
   gitHistorySplitRatio: 0.3,
+  markdownSplitDirection: "sideBySide",
+  markdownSideBySideRatio: 0.5,
+  markdownStackedRatio: 0.5,
 };
 
 export function readLayout(fallback: Partial<Layout> = {}): Layout {
@@ -37,6 +43,11 @@ export function readLayout(fallback: Partial<Layout> = {}): Layout {
     };
     const splitRatio = pick(stored.editorSplitRatio, defaults.editorSplitRatio);
     const historyRatio = pick(stored.gitHistorySplitRatio, defaults.gitHistorySplitRatio);
+    const markdownWideRatio = pick(
+      stored.markdownSideBySideRatio,
+      defaults.markdownSideBySideRatio,
+    );
+    const markdownTallRatio = pick(stored.markdownStackedRatio, defaults.markdownStackedRatio);
     return {
       sidebarWidth: size("sidebarWidth"),
       sidebarCollapsed:
@@ -47,6 +58,15 @@ export function readLayout(fallback: Partial<Layout> = {}): Layout {
       outputHeight: size("outputHeight"),
       editorSplitRatio: splitRatio < 1 ? splitRatio : defaults.editorSplitRatio,
       gitHistorySplitRatio: historyRatio < 1 ? historyRatio : defaults.gitHistorySplitRatio,
+      markdownSplitDirection:
+        stored.markdownSplitDirection === "sideBySide" ||
+        stored.markdownSplitDirection === "stacked"
+          ? stored.markdownSplitDirection
+          : defaults.markdownSplitDirection,
+      markdownSideBySideRatio:
+        markdownWideRatio < 1 ? markdownWideRatio : defaults.markdownSideBySideRatio,
+      markdownStackedRatio:
+        markdownTallRatio < 1 ? markdownTallRatio : defaults.markdownStackedRatio,
     };
   } catch {
     return defaults;

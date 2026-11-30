@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EditorState } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,6 +90,127 @@ describe("MarkdownPreview", () => {
     await user.keyboard(" ");
     expect(screen.getByRole("navigation")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Guide" })).toBeVisible();
+  });
+
+  it("follows source blocks across unequal layouts and pauses for independent preview scrolling", async () => {
+    const content = "Start\n\n| Key |\n| --- |\n| Value |\n\n```ts\nconst x = 1;\n```\n\n## End\n";
+    let state = EditorState.create({ doc: content });
+    const source = document.createElement("div");
+    Object.defineProperties(source, { clientHeight: { value: 50 }, scrollHeight: { value: 250 } });
+    const lineBlockAtHeight = vi.fn((height: number) => {
+      const index = Math.floor(height / 20);
+      return { from: state.doc.line(index + 1).from, top: index * 20, height: 20 };
+    });
+    const view = {
+      get state() {
+        return state;
+      },
+      get documentTop() {
+        return -source.scrollTop;
+      },
+      scrollDOM: source,
+      lineBlockAtHeight,
+    } as unknown as EditorView;
+
+    const resizeCallbacks = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: () => void) {}
+        observe(target: Element) {
+          resizeCallbacks.set(target, this.callback);
+        }
+        disconnect() {}
+      },
+    );
+
+    const previewFor = (snapshot: EditorState) => (
+      <MarkdownPreview
+        {...props}
+        split
+        content={snapshot.doc.toString()}
+        sourceDocument={snapshot.doc}
+        sourceView={view}
+      />
+    );
+    const { container, rerender } = render(previewFor(state));
+    const preview = screen.getByRole("region", { name: "Markdown 预览" });
+    Object.defineProperties(preview, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 1000 },
+    });
+    const blocks = Array.from(container.querySelectorAll<HTMLElement>("[data-source-offset]"));
+    const offsets = [
+      0,
+      content.indexOf("| Key"),
+      content.indexOf("```"),
+      content.indexOf("## End"),
+    ];
+    expect(blocks.map((block) => Number(block.dataset.sourceOffset))).toEqual(offsets);
+    expect(blocks[1]?.tagName).toBe("TABLE");
+    expect(blocks[2]?.querySelector("pre")).toHaveTextContent("const x = 1;");
+    const heights = [24, 260, 640, 800];
+    blocks.forEach((block, index) => {
+      vi.spyOn(block, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, heights[index]! - preview.scrollTop, 500, 10),
+      );
+    });
+
+    const frame = () =>
+      act(async () => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    const scrollSource = (top: number) => {
+      source.scrollTop = top;
+      fireEvent.scroll(source);
+    };
+    await frame();
+    expect(preview.scrollTop).toBe(0);
+    scrollSource(20);
+    scrollSource(40);
+    await frame();
+    expect(lineBlockAtHeight).toHaveBeenCalledTimes(1);
+    expect(preview.scrollTop).toBe(260);
+
+    heights[1] = 310;
+    resizeCallbacks.get(preview)!();
+    await frame();
+    expect(preview.scrollTop).toBe(310);
+    preview.scrollTop = 480;
+    fireEvent.scroll(preview);
+    heights[1] = 350;
+    resizeCallbacks.get(preview)!();
+    await frame();
+    expect(preview.scrollTop).toBe(480);
+    expect(source.scrollTop).toBe(40);
+
+    const initialState = state;
+    state = state.update({
+      changes: { from: state.doc.length, insert: "\nTrailing paragraph" },
+    }).state;
+    scrollSource(120);
+    await frame();
+    expect(preview.scrollTop).toBe(480);
+    rerender(previewFor(state));
+    await frame();
+    expect(preview.scrollTop).toBe(640);
+    scrollSource(100);
+    await frame();
+    const fraction = (initialState.doc.line(6).from - offsets[1]!) / (offsets[2]! - offsets[1]!);
+    expect(preview.scrollTop).toBeCloseTo(350 + (640 - 350) * fraction);
+    scrollSource(200);
+    await frame();
+    expect(preview.scrollTop).toBe(900);
+    scrollSource(0);
+    await frame();
+    expect(preview.scrollTop).toBe(0);
+  });
+
+  it("retains parser offsets through sanitization and math rendering in a split", () => {
+    const content = '<p data-source-offset="999">Raw paragraph</p>\n\n$$\nx^2\n$$';
+    const { container } = render(<MarkdownPreview {...props} split content={content} />);
+    expect(screen.getByText("Raw paragraph")).toHaveAttribute("data-source-offset", "0");
+    expect(
+      container.querySelector(".katex-display")?.closest("[data-source-offset]"),
+    ).toHaveAttribute("data-source-offset", String(content.indexOf("$$")));
   });
 
   it("resizes the outline by dragging its divider and collapses it past the threshold", () => {

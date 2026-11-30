@@ -4,8 +4,9 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useImperativeHandle,
   useId,
+  useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,7 +27,14 @@ import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language"
 import { EditorState, type Text } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { closeHoverTooltips, EditorView } from "@codemirror/view";
-import { AlertCircle, FileQuestion, LoaderCircle, RotateCcw } from "lucide-react";
+import {
+  AlertCircle,
+  FileQuestion,
+  LoaderCircle,
+  PanelBottom,
+  PanelRight,
+  RotateCcw,
+} from "lucide-react";
 
 import type { EditorDiffSnapshot } from "../../git/diff/EditorDiff";
 import type {
@@ -45,6 +53,7 @@ import {
   editorLanguageTools,
   runEditorLanguageAction,
 } from "../../lib/editor/editorLanguageTools";
+import { LAYOUT_CHANGE_EVENT, readLayout, saveLayout } from "../../lib/settings/layout";
 import { DEFAULT_PREFERENCES, type Preferences } from "../../lib/settings/preferences";
 import { resolveShortcuts, type NavigationTarget } from "../../lib/shortcuts";
 import type { EditorViewState } from "../../lib/workspace/session";
@@ -60,6 +69,7 @@ import { ImageViewer, isImageFile } from "../image/ImageViewer";
 import { EditorContextMenu } from "./EditorContextMenu";
 import type { MenuTarget } from "../common/ContextMenu";
 import { Select } from "../common/Select";
+import { EditorSplitResizer } from "../layout/EditorSplitResizer";
 import {
   createCodeReaderCompartments,
   createCodeReaderExtensions,
@@ -80,6 +90,7 @@ import type {
 import { errorMessage } from "../../lib/utils";
 
 const MARKDOWN_PREVIEW_DELAY_MS = 120;
+type MarkdownMode = "source" | "split" | "preview";
 
 const EditorChangePopover = lazy(() =>
   import("../../git/diff/EditorDiff").then(({ EditorChangePopover }) => ({
@@ -100,6 +111,7 @@ interface EditorSurfaceProps {
   tab: EditorTab;
   gitLocked?: boolean;
   active: boolean;
+  visible?: boolean;
   editorPopupsBlocked?: boolean;
   theme: ResolvedTheme;
   fontFamily?: string;
@@ -149,6 +161,7 @@ export function CodeReader({
   tab,
   gitLocked = false,
   active,
+  visible = active,
   editorPopupsBlocked = false,
   theme,
   fontFamily,
@@ -252,8 +265,10 @@ export function CodeReader({
   });
   const [languageLabel, setLanguageLabel] = useState("Plain Text");
   const [problems, setProblems] = useState<{ doc: Text; items: EditorProblem[] }>();
-  const [preview, setPreview] = useState(false);
-  const [previewText, setPreviewText] = useState("");
+  const [markdownMode, setMarkdownMode] = useState<MarkdownMode>("source");
+  const [splitDirection, setSplitDirection] = useState(() => readLayout().markdownSplitDirection);
+  const [previewDocument, setPreviewDocument] = useState<Text | null>(null);
+  const previewText = useMemo(() => previewDocument?.toString() ?? "", [previewDocument]);
   const previewTimerRef = useRef<number | null>(null);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
   const markdown = isMarkdownFile(tab.name);
@@ -270,13 +285,19 @@ export function CodeReader({
     "aiCompletionEnabled",
     preferences.aiCompletionEnabled,
   );
-  const minimap = useBuiltinFeature("showMinimap", preferences.showMinimap);
-  const previewVisible =
-    preview && markdown && loaded?.content.kind === "text" && loaded.content.mode === "normal";
+  const configuredMinimap = useBuiltinFeature("showMinimap", preferences.showMinimap);
+  const mode =
+    markdown && loaded?.content.kind === "text" && loaded.content.mode === "normal"
+      ? markdownMode
+      : "source";
+  const previewOnly = mode === "preview";
+  const split = mode === "split";
+  const minimap = split ? undefined : configuredMinimap;
+  const stacked = splitDirection === "stacked";
   const canShowQuickDocumentation =
     active &&
     semanticEnabled &&
-    !previewVisible &&
+    !previewOnly &&
     !tab.projectId.startsWith("external:") &&
     loaded?.content.kind === "text" &&
     loaded.content.mode === "normal";
@@ -287,18 +308,20 @@ export function CodeReader({
     loaded.content.editable;
   const pathCompletion = useMemo(
     () =>
-      active && !previewVisible && !gitLocked && !tab.projectId.startsWith("external:")
+      active && !previewOnly && !gitLocked && !tab.projectId.startsWith("external:")
         ? pathFeature?.(tab.projectId, tab.path, markdown)
         : undefined,
-    [active, previewVisible, gitLocked, pathFeature, tab.projectId, tab.path, markdown],
+    [active, previewOnly, gitLocked, pathFeature, tab.projectId, tab.path, markdown],
   );
   useEffect(
     () => () => pluginRequest.current?.abort(),
-    [active, tab.key, loaded, previewVisible, gitLocked],
+    [active, tab.key, loaded, previewOnly, gitLocked],
   );
-  const previewRef = useRef(false);
+  const previewOnlyRef = useRef(false);
+  const previewMountedRef = useRef(false);
   const lastPreviewRequestRef = useRef<MarkdownPreviewRequest | null>(null);
-  previewRef.current = previewVisible;
+  previewOnlyRef.current = previewOnly;
+  previewMountedRef.current = mode !== "source";
 
   revealRef.current = reveal;
   activeRef.current = active;
@@ -342,11 +365,11 @@ export function CodeReader({
         };
       },
       reveal(request) {
-        setPreview(false);
+        setMarkdownMode((mode) => (mode === "preview" ? "source" : mode));
         if (viewRef.current) applyReveal(viewRef.current, request);
       },
       openFileSearch() {
-        flushSync(() => setPreview(false));
+        flushSync(() => setMarkdownMode((mode) => (mode === "preview" ? "source" : mode)));
         if (viewRef.current) {
           openEditorSearch(viewRef.current);
         }
@@ -359,7 +382,7 @@ export function CodeReader({
       },
       runEditorAction(action) {
         const view = viewRef.current;
-        if (!view || !activeRef.current || previewRef.current) return;
+        if (!view || !activeRef.current || previewOnlyRef.current) return;
         view.focus();
         return runEditorLanguageAction(view, action);
       },
@@ -410,12 +433,12 @@ export function CodeReader({
           closeChangePopup();
           onLifecycleDocumentChanged(view);
           scheduleGitDiffRef.current(view);
-          if (previewRef.current) {
+          if (previewMountedRef.current) {
             if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
             previewTimerRef.current = window.setTimeout(() => {
               previewTimerRef.current = null;
-              if (previewRef.current && viewRef.current === view)
-                setPreviewText(view.state.doc.toString());
+              if (previewMountedRef.current && viewRef.current === view)
+                setPreviewDocument(view.state.doc);
             }, MARKDOWN_PREVIEW_DELAY_MS);
           }
         },
@@ -469,7 +492,7 @@ export function CodeReader({
       });
       view.scrollDOM.scrollTop = restore.scrollTop;
     }
-    if (previewRef.current) setPreviewText(view.state.doc.toString());
+    if (previewMountedRef.current) setPreviewDocument(view.state.doc);
     if (activeRef.current && revealRef.current) applyReveal(view, revealRef.current);
 
     if (content.mode === "normal" && match.description) {
@@ -563,15 +586,18 @@ export function CodeReader({
     onOpenComparison,
   });
 
-  const showPreview = useCallback(() => {
-    if (!viewRef.current) return;
-    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
-    previewTimerRef.current = null;
-    setPreviewText(viewRef.current.state.doc.toString());
-    setPreviewNotice(null);
-    closeChangePopup();
-    setPreview(true);
-  }, [closeChangePopup]);
+  const showPreview = useCallback(
+    (mode: "split" | "preview") => {
+      if (!viewRef.current) return;
+      if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+      setPreviewDocument(viewRef.current.state.doc);
+      setPreviewNotice(null);
+      closeChangePopup();
+      setMarkdownMode(mode);
+    },
+    [closeChangePopup],
+  );
 
   useEffect(
     () => () => {
@@ -617,8 +643,8 @@ export function CodeReader({
   }, [preferences, loaded, tab.name, appNavigation, copyLocation]);
 
   useEffect(() => {
-    if (!active || previewVisible || editorPopupsBlocked) closeContextMenu();
-  }, [active, closeContextMenu, editorPopupsBlocked, previewVisible]);
+    if (!active || previewOnly || editorPopupsBlocked) closeContextMenu();
+  }, [active, closeContextMenu, editorPopupsBlocked, previewOnly]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.current.minimap.reconfigure(minimap ?? []) });
@@ -633,7 +659,7 @@ export function CodeReader({
     const wanted = () =>
       viewRef.current === view &&
       activeRef.current &&
-      !previewRef.current &&
+      !previewOnlyRef.current &&
       !editorPopupsBlockedRef.current &&
       !operationLockedRef.current;
     const notify = (message: string) => onNoticeRef.current?.(message);
@@ -684,7 +710,7 @@ export function CodeReader({
     const document = documentRef.current;
     if (!view || document?.mode !== "normal") return;
     const plugin =
-      active && !previewVisible && !gitLocked && document.editable ? inlineCompletion : undefined;
+      active && !previewOnly && !gitLocked && document.editable ? inlineCompletion : undefined;
     view.dispatch({
       effects: compartments.current.aiCompletion.reconfigure(
         plugin
@@ -701,7 +727,7 @@ export function CodeReader({
     });
   }, [
     active,
-    previewVisible,
+    previewOnly,
     gitLocked,
     loaded,
     tab.projectId,
@@ -720,7 +746,7 @@ export function CodeReader({
     const enabled =
       semanticEnabled &&
       active &&
-      !previewVisible &&
+      !previewOnly &&
       loaded?.content.kind === "text" &&
       loaded.content.mode === "normal" &&
       !tab.projectId.startsWith("external:");
@@ -734,7 +760,7 @@ export function CodeReader({
         enabled ? codeDiagnostics(tab.projectId, tab.path) : [],
       ),
     });
-  }, [active, loaded, tab.projectId, tab.path, pythonRevision, semanticEnabled, previewVisible]);
+  }, [active, loaded, tab.projectId, tab.path, pythonRevision, semanticEnabled, previewOnly]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -749,7 +775,7 @@ export function CodeReader({
               () =>
                 viewRef.current === view &&
                 activeRef.current &&
-                !previewRef.current &&
+                !previewOnlyRef.current &&
                 !operationLockedRef.current &&
                 !gitLockedRef.current,
             )
@@ -781,14 +807,14 @@ export function CodeReader({
 
   useEffect(() => {
     if (!active || !reveal || !viewRef.current) return;
-    setPreview(false);
+    setMarkdownMode((mode) => (mode === "preview" ? "source" : mode));
     applyReveal(viewRef.current, reveal);
   }, [active, reveal, loaded]);
 
   useEffect(() => {
-    if (!active || !viewRef.current) return;
+    if (!visible || !viewRef.current) return;
     viewRef.current.requestMeasure();
-  }, [active, previewVisible]);
+  }, [active, visible, mode, splitDirection]);
 
   useEffect(() => {
     if (
@@ -800,9 +826,17 @@ export function CodeReader({
       loaded.content.mode === "normal"
     ) {
       lastPreviewRequestRef.current = previewRequest;
-      showPreview();
+      showPreview(split ? "split" : "preview");
     }
-  }, [active, previewRequest, markdown, loaded, showPreview]);
+  }, [active, previewRequest, markdown, loaded, showPreview, split]);
+
+  useLayoutEffect(() => {
+    if (!visible || !split) return;
+    const restore = () => setSplitDirection(readLayout().markdownSplitDirection);
+    restore();
+    window.addEventListener(LAYOUT_CHANGE_EVENT, restore);
+    return () => window.removeEventListener(LAYOUT_CHANGE_EVENT, restore);
+  }, [visible, split]);
 
   useEffect(() => {
     if (!active) return;
@@ -905,7 +939,7 @@ export function CodeReader({
       !command ||
       !view ||
       !activeRef.current ||
-      previewRef.current ||
+      previewOnlyRef.current ||
       view.state.readOnly ||
       operationLockedRef.current ||
       gitLockedRef.current
@@ -940,7 +974,7 @@ export function CodeReader({
       if (
         viewRef.current !== view ||
         !activeRef.current ||
-        previewRef.current ||
+        previewOnlyRef.current ||
         view.state.doc !== doc ||
         !view.state.selection.eq(selection) ||
         view.state.readOnly ||
@@ -970,14 +1004,14 @@ export function CodeReader({
 
   const jumpToProblem = (previous: boolean) => {
     const view = viewRef.current;
-    if (!view || !activeRef.current || previewRef.current) return;
+    if (!view || !activeRef.current || previewOnlyRef.current) return;
     (previous ? previousDiagnostic : nextDiagnostic)(view);
     view.focus();
   };
 
   const openContextMenu = (pointer?: ReactMouseEvent<HTMLDivElement>) => {
     const view = viewRef.current;
-    if (!view || previewVisible || editorPopupsBlocked || view.compositionStarted) return;
+    if (!view || previewOnly || editorPopupsBlocked || view.compositionStarted) return;
     if (pointer && !view.contentDOM.contains(pointer.target as Node)) return;
     pointer?.preventDefault();
     onActivate?.();
@@ -1046,23 +1080,47 @@ export function CodeReader({
           <button
             type="button"
             className="button button-small"
-            aria-pressed={!previewVisible}
-            onClick={() => setPreview(false)}
+            aria-pressed={mode === "source"}
+            onClick={() => setMarkdownMode("source")}
           >
             {t("源码")}
           </button>
           <button
             type="button"
             className="button button-small"
-            aria-pressed={previewVisible}
+            aria-pressed={split}
             disabled={text.mode !== "normal"}
-            onClick={showPreview}
+            onClick={() => showPreview("split")}
+          >
+            {t("编辑与预览")}
+          </button>
+          <button
+            type="button"
+            className="button button-small"
+            aria-pressed={previewOnly}
+            disabled={text.mode !== "normal"}
+            onClick={() => showPreview("preview")}
           >
             {t("预览")}
           </button>
+          {split && (
+            <button
+              type="button"
+              className="button button-small"
+              aria-label={t(stacked ? "切换为左右分栏" : "切换为上下分栏")}
+              data-tooltip={t(stacked ? "切换为左右分栏" : "切换为上下分栏")}
+              onClick={() => {
+                const direction = stacked ? "sideBySide" : "stacked";
+                setSplitDirection(direction);
+                saveLayout({ markdownSplitDirection: direction });
+              }}
+            >
+              {stacked ? <PanelRight size={14} /> : <PanelBottom size={14} />}
+            </button>
+          )}
         </div>
       )}
-      {active && !previewVisible && text.editable && !!plugins?.commands.length && (
+      {active && !previewOnly && text.editable && !!plugins?.commands.length && (
         <div className="editor-plugin-commands">
           <Select
             id={pluginMenuId}
@@ -1127,128 +1185,148 @@ export function CodeReader({
           {text.warnings.map((warning) => t(warning)).join(" ")}
         </div>
       )}
-      {previewVisible && (
-        <Suspense
-          fallback={
-            <div className="reader-state" role="status">
-              {t("正在加载 Markdown 预览…")}
-            </div>
-          }
-        >
-          <MarkdownPreview
-            content={previewText}
-            projectId={tab.projectId}
-            documentPath={tab.path}
-            active={active}
-            markdownMathEnabled={preferences.markdownMathEnabled}
-            request={previewRequest}
-            onOpenFile={onOpenMarkdownFile}
-            onNotice={previewMessage}
-          />
-        </Suspense>
-      )}
-      <div
-        className={`editor-surface-wrap${minimap ? " has-minimap" : ""}`}
-        hidden={previewVisible}
-      >
-        <div
-          className="editor-surface"
-          ref={surfaceRef}
-          onContextMenu={openContextMenu}
-          onMouseDownCapture={(event) => {
-            if (
-              event.button === 0 &&
-              event.ctrlKey &&
-              !event.altKey &&
-              !event.metaKey &&
-              /Mac/.test(navigator.userAgent) &&
-              viewRef.current?.contentDOM.contains(event.target as Node)
-            ) {
-              event.stopPropagation();
-              openContextMenu(event);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (
-              (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) &&
-              viewRef.current?.contentDOM.contains(event.target as Node)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              openContextMenu();
-            }
-          }}
-        />
-        {contextMenu && active && !previewVisible && !editorPopupsBlocked && (
-          <EditorContextMenu
-            {...contextMenu}
-            shortcuts={resolveShortcuts(preferences.shortcuts)}
-            canUseLanguage={canShowQuickDocumentation}
-            canNavigate={text.mode === "normal" && !tab.projectId.startsWith("external:")}
-            canFold={text.mode === "normal" && preferences.codeFolding}
-            onClose={closeContextMenu}
-            isCurrent={() =>
-              viewRef.current === contextMenu.view &&
-              activeRef.current &&
-              !previewRef.current &&
-              !editorPopupsBlockedRef.current
-            }
-            canEdit={() => !gitLockedRef.current && !operationLockedRef.current}
-            onNavigate={appNavigation}
-            onCopyLocation={copyLocation}
-            onShowGitChange={
-              changeAtContext
-                ? () =>
-                    openChangePopup(
-                      changeAtContext,
-                      contextMenu.view.coordsAtPos(contextMenu.state.selection.main.head) ??
-                        contextMenu.view.dom,
-                    )
-                : undefined
-            }
-            onSearchSelection={onSearchSelection}
-            onError={(error) => onNoticeRef.current?.(errorMessage(error))}
-          />
-        )}
-        {active && semanticEnabled && !previewVisible && problems && (
-          <EditorProblems
-            problems={problems.items}
-            onStep={jumpToProblem}
-            onSelect={({ from, to }) => {
-              const view = viewRef.current;
+      <div className="reader-content" data-split={split ? splitDirection : undefined}>
+        <div className={`editor-surface-wrap${minimap ? " has-minimap" : ""}`} hidden={previewOnly}>
+          <div
+            className="editor-surface"
+            ref={surfaceRef}
+            onContextMenu={openContextMenu}
+            onMouseDownCapture={(event) => {
               if (
-                !view ||
-                view.state.doc !== problems.doc ||
-                !activeRef.current ||
-                previewRef.current
-              )
-                return;
-              view.dispatch({
-                selection: { anchor: from, head: to },
-                effects: EditorView.scrollIntoView(from, { y: "center" }),
-              });
-              view.focus();
+                event.button === 0 &&
+                event.ctrlKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                /Mac/.test(navigator.userAgent) &&
+                viewRef.current?.contentDOM.contains(event.target as Node)
+              ) {
+                event.stopPropagation();
+                openContextMenu(event);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (
+                (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) &&
+                viewRef.current?.contentDOM.contains(event.target as Node)
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                openContextMenu();
+              }
             }}
           />
+          {contextMenu && active && !previewOnly && !editorPopupsBlocked && (
+            <EditorContextMenu
+              {...contextMenu}
+              shortcuts={resolveShortcuts(preferences.shortcuts)}
+              canUseLanguage={canShowQuickDocumentation}
+              canNavigate={text.mode === "normal" && !tab.projectId.startsWith("external:")}
+              canFold={text.mode === "normal" && preferences.codeFolding}
+              onClose={closeContextMenu}
+              isCurrent={() =>
+                viewRef.current === contextMenu.view &&
+                activeRef.current &&
+                !previewOnlyRef.current &&
+                !editorPopupsBlockedRef.current
+              }
+              canEdit={() => !gitLockedRef.current && !operationLockedRef.current}
+              onNavigate={appNavigation}
+              onCopyLocation={copyLocation}
+              onShowGitChange={
+                changeAtContext
+                  ? () =>
+                      openChangePopup(
+                        changeAtContext,
+                        contextMenu.view.coordsAtPos(contextMenu.state.selection.main.head) ??
+                          contextMenu.view.dom,
+                      )
+                  : undefined
+              }
+              onSearchSelection={onSearchSelection}
+              onError={(error) => onNoticeRef.current?.(errorMessage(error))}
+            />
+          )}
+          {active && semanticEnabled && !previewOnly && problems && (
+            <EditorProblems
+              problems={problems.items}
+              onStep={jumpToProblem}
+              onSelect={({ from, to }) => {
+                const view = viewRef.current;
+                if (
+                  !view ||
+                  view.state.doc !== problems.doc ||
+                  !activeRef.current ||
+                  previewOnlyRef.current
+                )
+                  return;
+                view.dispatch({
+                  selection: { anchor: from, head: to },
+                  effects: EditorView.scrollIntoView(from, { y: "center" }),
+                });
+                view.focus();
+              }}
+            />
+          )}
+          {gitBlocks.length > 0 && lineCount > 1 && (
+            <div className="git-change-map" role="group" aria-label={t("变更位置")}>
+              {gitBlocks.map((block, index) => {
+                const lines = block.kind === "deleted" ? 1 : Math.max(1, block.to - block.from + 1);
+                const top = ((Math.max(1, block.from) - 1) / lineCount) * 100;
+                const height = Math.max((lines / lineCount) * 100, 0.4);
+                return (
+                  <button
+                    key={`${block.from}-${block.to}-${index}`}
+                    type="button"
+                    className={`git-change-tick git-change-tick-${block.kind}`}
+                    style={{ top: `${top}%`, height: `${height}%` }}
+                    data-tooltip={t(
+                      "{0}（第 {1} 行）",
+                      changeLabel(block),
+                      Math.max(1, block.from),
+                    )}
+                    aria-label={t(
+                      "{0}，跳到第 {1} 行",
+                      changeLabel(block),
+                      Math.max(1, block.from),
+                    )}
+                    onClick={() => jumpToChange(block)}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+        {split && (
+          <EditorSplitResizer
+            key={splitDirection}
+            layoutKey={stacked ? "markdownStackedRatio" : "markdownSideBySideRatio"}
+            orientation={stacked ? "horizontal" : "vertical"}
+            label={t(stacked ? "调整 Markdown 分栏高度" : "调整 Markdown 分栏宽度")}
+          />
         )}
-        {gitBlocks.length > 0 && lineCount > 1 && (
-          <div className="git-change-map" role="group" aria-label={t("变更位置")}>
-            {gitBlocks.map((block, index) => {
-              const lines = block.kind === "deleted" ? 1 : Math.max(1, block.to - block.from + 1);
-              const top = ((Math.max(1, block.from) - 1) / lineCount) * 100;
-              const height = Math.max((lines / lineCount) * 100, 0.4);
-              return (
-                <button
-                  key={`${block.from}-${block.to}-${index}`}
-                  type="button"
-                  className={`git-change-tick git-change-tick-${block.kind}`}
-                  style={{ top: `${top}%`, height: `${height}%` }}
-                  data-tooltip={t("{0}（第 {1} 行）", changeLabel(block), Math.max(1, block.from))}
-                  aria-label={t("{0}，跳到第 {1} 行", changeLabel(block), Math.max(1, block.from))}
-                  onClick={() => jumpToChange(block)}
-                />
-              );
-            })}
+        {mode !== "source" && (
+          <div className="reader-preview">
+            <Suspense
+              fallback={
+                <div className="reader-state" role="status">
+                  {t("正在加载 Markdown 预览…")}
+                </div>
+              }
+            >
+              <MarkdownPreview
+                content={previewText}
+                projectId={tab.projectId}
+                documentPath={tab.path}
+                active={active}
+                split={split}
+                sourceView={split && visible ? viewRef.current : null}
+                sourceDocument={previewDocument}
+                markdownMathEnabled={preferences.markdownMathEnabled}
+                request={previewRequest}
+                onOpenFile={onOpenMarkdownFile}
+                onNotice={previewMessage}
+              />
+            </Suspense>
           </div>
         )}
       </div>

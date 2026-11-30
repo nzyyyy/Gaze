@@ -102,7 +102,12 @@ export const english: Record<string, string> = {
   大文件或超长行文件仅支持源码阅读:
     "Large files or files with very long lines support source view only",
   源码: "Source",
+  编辑与预览: "Editor and Preview",
   预览: "Preview",
+  切换为左右分栏: "Show editor and preview side by side",
+  切换为上下分栏: "Show preview below the editor",
+  "调整 Markdown 分栏宽度": "Resize Markdown panes horizontally",
+  "调整 Markdown 分栏高度": "Resize Markdown panes vertically",
   替换: "Replace",
   撤销: "Undo",
   "文件已在磁盘上修改，自动保存已暂停。": "File changed on disk. Auto save is paused.",

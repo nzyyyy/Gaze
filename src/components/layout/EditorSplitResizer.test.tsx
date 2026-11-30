@@ -49,8 +49,10 @@ function setup(props: Parameters<typeof EditorSplitResizer>[0] = {}) {
   separator.releasePointerCapture = vi.fn(() => {
     captured = false;
   });
-  const pointer = (type: string, clientX: number, button = 0) => {
-    const event = new MouseEvent(type, { bubbles: true, clientX, button });
+  const pointer = (type: string, position: number, button = 0) => {
+    const coordinates =
+      props.orientation === "horizontal" ? { clientY: position } : { clientX: position };
+    const event = new MouseEvent(type, { bubbles: true, ...coordinates, button });
     Object.defineProperty(event, "pointerId", { value: 1 });
     fireEvent(separator, event);
   };
@@ -82,6 +84,23 @@ it("resizes both columns and persists the ratio on release", () => {
   expect(separator.releasePointerCapture).toHaveBeenCalledWith(1);
   pointer("pointermove", 800);
   expect(separator).toHaveAttribute("aria-valuenow", "70");
+});
+
+it("drags stacked Markdown panes by height without changing the side-by-side ratio", () => {
+  saveLayout({ markdownSideBySideRatio: 0.4 });
+  const { separator, pointer } = setup({
+    layoutKey: "markdownStackedRatio",
+    orientation: "horizontal",
+    label: "调整 Markdown 分栏高度",
+  });
+  pointer("pointerdown", 300);
+  pointer("pointermove", 360);
+  expect(separator).toHaveAttribute("aria-valuenow", "60");
+  pointer("pointerup", 360);
+  expect(JSON.parse(localStorage.getItem("gaze:layout")!)).toMatchObject({
+    markdownSideBySideRatio: 0.4,
+    markdownStackedRatio: expect.closeTo(0.6),
+  });
 });
 
 it("restores layout, enforces pane widths and supports keyboard resizing", () => {

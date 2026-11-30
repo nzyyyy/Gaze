@@ -2494,6 +2494,7 @@ export default function App() {
                       (root) => tabRoot && insideWorktree(`${tabRoot}/${tab.path}`, root),
                     )}
                     active={isActive}
+                    visible={visible && !gitOpen}
                     editorPopupsBlocked={
                       navigationBusy ||
                       navigationDialog !== null ||

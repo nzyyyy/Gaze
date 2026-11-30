@@ -31,12 +31,20 @@ it("round-trips panel sizes and ignores bad values", () => {
   saveLayout({ sidebarWidth: 340 });
   saveLayout({ terminalHeight: 300 });
   saveLayout({ editorSplitRatio: 0.65, gitHistorySplitRatio: 0.4 });
+  saveLayout({
+    markdownSplitDirection: "stacked",
+    markdownSideBySideRatio: 0.4,
+    markdownStackedRatio: 0.6,
+  });
   expect(readLayout()).toEqual({
     ...DEFAULT_LAYOUT,
     sidebarWidth: 340,
     terminalHeight: 300,
     editorSplitRatio: 0.65,
     gitHistorySplitRatio: 0.4,
+    markdownSplitDirection: "stacked",
+    markdownSideBySideRatio: 0.4,
+    markdownStackedRatio: 0.6,
   });
   localStorage.setItem("gaze:layout", "not json");
   expect(readLayout()).toEqual(DEFAULT_LAYOUT);
@@ -47,6 +55,9 @@ it("round-trips panel sizes and ignores bad values", () => {
       terminalHeight: "x",
       editorSplitRatio: 2,
       gitHistorySplitRatio: 2,
+      markdownSplitDirection: "unknown",
+      markdownSideBySideRatio: -1,
+      markdownStackedRatio: 1,
     }),
   );
   expect(readLayout()).toEqual(DEFAULT_LAYOUT);
