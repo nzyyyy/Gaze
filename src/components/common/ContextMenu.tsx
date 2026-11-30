@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { menuButtonAtPointer, navigateMenuButtons } from "../../lib/ui/menuNavigation";
 import "./ContextMenu.css";
 
 export interface MenuTarget {
@@ -63,27 +64,16 @@ export function ContextMenu({
       tabIndex={-1}
       ref={menuRef}
       onContextMenu={(event) => event.preventDefault()}
+      onPointerMove={(event) => {
+        const button = menuButtonAtPointer(event);
+        if (button && button !== document.activeElement) button.focus({ preventScroll: true });
+      }}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "Escape" || event.key === "Tab") {
           event.preventDefault();
           onClose();
-        }
-        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-          event.preventDefault();
-          const buttons = [
-            ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
-          ];
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-          const down = event.key === "ArrowDown";
-          const next =
-            event.key === "Home" || (index < 0 && down)
-              ? 0
-              : event.key === "End" || index < 0
-                ? buttons.length - 1
-                : (index + (down ? 1 : -1) + buttons.length) % buttons.length;
-          buttons[next]?.focus();
-        }
+        } else navigateMenuButtons(event.currentTarget, event);
       }}
     >
       {children}

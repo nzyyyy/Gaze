@@ -391,7 +391,7 @@ it("opens quick fixes at the caret and resolves the selected candidate before ap
       resolve,
     };
     vi.mocked(api.lspCodeActions).mockResolvedValueOnce({
-      actions: [action],
+      actions: [action, { ...action, title: "Change spelling", isPreferred: false }],
       source: "lsp",
       message: null,
       revision: target.revision,
@@ -412,6 +412,11 @@ it("opens quick fixes at the caret and resolves the selected candidate before ap
     view.focus();
     await runEditorLanguageAction(view, "quick-fix");
     const fix = await screen.findByRole("menuitem", { name: "Add import" });
+    const other = screen.getByRole("menuitem", { name: "Change spelling" });
+    fireEvent.pointerMove(other, { pointerType: "mouse" });
+    expect(other).toHaveFocus();
+    fireEvent.keyDown(other, { key: "ArrowDown" });
+    expect(fix).toHaveFocus();
     fireEvent.click(fix);
     await vi.waitFor(() =>
       expect(view.state.doc.toString()).toBe("import { widget } from './utils';\nwidget()"),

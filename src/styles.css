@@ -553,8 +553,8 @@ button:focus-visible,
   border-color: var(--accent);
 }
 
-.app-select .app-select-trigger[aria-expanded="true"] {
-  border-color: var(--accent);
+.app-select .app-select-trigger[aria-expanded="true"]:focus-visible {
+  outline: none;
 }
 
 .app-select .app-select-trigger:focus-visible {
@@ -617,10 +617,6 @@ button:focus-visible,
   cursor: pointer;
 }
 
-.app-select-items [role="option"].is-active {
-  background: var(--hover);
-}
-
 .app-select-option-text {
   display: grid;
   min-width: 0;
@@ -639,14 +635,8 @@ button:focus-visible,
   line-height: 1.35;
 }
 
-.app-select-items [role="option"][aria-selected="true"] {
-  color: var(--text);
-  background: var(--sidebar-active);
-}
-
-.app-select-items [role="option"].is-active[aria-selected="false"] {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+.app-select-items [role="option"].is-active {
+  background: var(--hover);
 }
 
 .app-select-options svg {

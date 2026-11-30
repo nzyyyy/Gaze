@@ -862,11 +862,12 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
+  transition: none;
 }
 
-.cm-quick-fixes > button:focus,
-.cm-quick-fixes > button:hover {
+.cm-quick-fixes > button:focus {
   background: var(--hover);
+  outline: none;
 }
 
 .cm-quick-fixes > button[aria-disabled="true"] {

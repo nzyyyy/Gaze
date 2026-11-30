@@ -26,6 +26,7 @@ import { documentationSource } from "./hover";
 import { t } from "../i18n";
 import type { CodeAction, CodeActionResult, SignatureHelp } from "../types";
 import { shortcutBinding } from "../shortcuts";
+import { menuButtonAtPointer, navigateMenuButtons } from "../ui/menuNavigation";
 import { errorCode, errorMessage } from "../utils";
 
 export type EditorLanguageAction =
@@ -464,14 +465,15 @@ const languageTools = ViewPlugin.fromClass(
         return button;
       });
       dom.append(...buttons);
+      dom.addEventListener("pointermove", (event) => {
+        const button = menuButtonAtPointer(event);
+        if (button && button !== document.activeElement) button.focus({ preventScroll: true });
+      });
       dom.addEventListener("keydown", (event) => {
-        const index = buttons.findIndex((button) => button === document.activeElement);
-        if (event.key === "Escape") this.close(true);
-        else if (event.key === "ArrowDown") buttons[(index + 1) % buttons.length]?.focus();
-        else if (event.key === "ArrowUp")
-          buttons[(index + buttons.length - 1) % buttons.length]?.focus();
-        else return;
-        event.preventDefault();
+        if (event.key === "Escape") {
+          event.preventDefault();
+          this.close(true);
+        } else if (!navigateMenuButtons(dom, event)) return;
         event.stopPropagation();
       });
       dom.addEventListener("focusout", (event) => {

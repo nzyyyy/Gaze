@@ -199,9 +199,8 @@
 .gaze-git-workspace .row-menu-popover:popover-open {
   display: grid;
 }
-.gaze-git-workspace .row-menu-popover:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.gaze-git-workspace .row-menu-popover:focus {
+  outline: none;
 }
 .gaze-git-workspace .row-menu-popover button {
   border: 0;
@@ -212,14 +211,15 @@
   min-height: 24px;
   padding: 3px 8px;
   font-size: 12px;
+  transition: none;
 }
-.gaze-git-workspace .row-menu-popover button:hover:not(:disabled),
-.gaze-git-workspace .row-menu-popover button:focus-visible {
+.gaze-git-workspace .row-menu-popover button:hover {
+  background: transparent;
+}
+.gaze-git-workspace .row-menu-popover button:focus,
+.gaze-git-workspace .row-menu-popover button[data-pointer-active] {
   background: var(--hover);
-}
-.gaze-git-workspace .row-menu-popover button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none;
 }
 .gaze-git-workspace .row-menu-popover .menu-danger {
   color: var(--red);
@@ -1208,10 +1208,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 400;
-}
-.gaze-git-workspace .history-branch-filter .row-menu-popover button[aria-pressed="true"] {
-  color: var(--text);
-  background: var(--sidebar-active);
 }
 .gaze-git-workspace .history-branch-filter .row-menu-popover button > svg {
   margin-right: 6px;

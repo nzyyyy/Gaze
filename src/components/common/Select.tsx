@@ -111,7 +111,9 @@ export function Select<T extends string>({
         aria-label={option.description ? `${option.label}, ${option.description}` : undefined}
         aria-selected={value === option.value}
         className={active === index ? "is-active" : undefined}
-        onMouseEnter={() => setActive(option.value)}
+        onPointerMove={(event) => {
+          if (event.pointerType !== "touch" && active !== index) setActive(option.value);
+        }}
         onClick={() => choose(index)}
       >
         <Check size={13} aria-hidden className={value === option.value ? "" : "is-hidden"} />

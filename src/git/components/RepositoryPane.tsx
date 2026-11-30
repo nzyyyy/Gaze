@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { menuButtonAtPointer, navigateMenuButtons } from "../../lib/ui/menuNavigation";
 import { useI18n } from "../i18n";
 export function RailMark() {
   return (
@@ -29,7 +30,14 @@ export function RowMenu({
   const actualLabel = label ?? t("moreActions");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const pointerItem = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
+  const setPointerItem = (button: HTMLButtonElement | null) => {
+    if (pointerItem.current === button) return;
+    pointerItem.current?.removeAttribute("data-pointer-active");
+    pointerItem.current = button;
+    button?.setAttribute("data-pointer-active", "");
+  };
   const openAt = (
     anchor: { top: number; bottom: number; left: number; right: number },
     alignStart = false,
@@ -46,7 +54,9 @@ export function RowMenu({
         : Math.max(4, anchor.top - bounds.height - 4);
     menu.style.left = `${Math.max(4, Math.min(alignStart ? anchor.left : anchor.right - bounds.width, window.innerWidth - bounds.width - 4))}px`;
     menu.style.top = `${top}px`;
-    (menu.querySelector<HTMLInputElement>('input[type="search"]') ?? menu).focus();
+    (
+      menu.querySelector<HTMLElement>('input[type="search"], button:not(:disabled)') ?? menu
+    ).focus();
   };
   const toggle = () => {
     const button = buttonRef.current;
@@ -101,6 +111,23 @@ export function RowMenu({
         className="row-menu-popover"
         tabIndex={-1}
         popover="auto"
+        onPointerMove={(event) => {
+          const button = menuButtonAtPointer(event);
+          if (!button || button === document.activeElement) return;
+          const focused = document.activeElement;
+          if (focused?.matches('input[type="search"]') && event.currentTarget.contains(focused)) {
+            // Keep typing in the branch filter while the pointer highlights an option.
+            setPointerItem(button);
+          } else button.focus({ preventScroll: true });
+        }}
+        onBlur={() => setPointerItem(null)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.target instanceof HTMLInputElement && ["Home", "End"].includes(event.key))
+            return;
+          if (navigateMenuButtons(event.currentTarget, event, pointerItem.current ?? undefined))
+            event.stopPropagation();
+        }}
         onToggle={(event) => {
           setOpen(event.newState === "open");
           if (context)

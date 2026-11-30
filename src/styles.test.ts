@@ -156,21 +156,26 @@ it("keeps palette shortcut tokens above the shared key hint defaults", () => {
   expect(palette.style.getPropertyValue("color")).toBe("var(--text-faint)");
 });
 
-it("keeps the expanded Python environment trigger highlighted", () => {
+it("uses an active option background instead of a focus outline on the open select", () => {
   applyStyles("disabled");
-  const selectors = [
-    ".python-environment .app-select .app-select-trigger",
-    '.app-select .app-select-trigger[aria-expanded="true"]',
-  ];
   const rules = Array.from(style.sheet!.cssRules).filter(
-    (rule): rule is CSSStyleRule =>
-      rule instanceof CSSStyleRule &&
-      selectors.includes(rule.selectorText) &&
-      rule.style.getPropertyValue("border-color") !== "",
+    (rule): rule is CSSStyleRule => rule instanceof CSSStyleRule,
   );
-  const expanded = rules.at(-1)!;
-  expect(expanded.selectorText).toBe(selectors[1]);
-  expect(expanded.style.getPropertyValue("border-color")).toBe("var(--accent)");
+  const trigger = rules.find(
+    (rule) =>
+      rule.selectorText === '.app-select .app-select-trigger[aria-expanded="true"]:focus-visible',
+  );
+  const option = rules.find(
+    (rule) => rule.selectorText === '.app-select-items [role="option"].is-active',
+  );
+  expect(trigger?.style.getPropertyValue("outline")).toBe("none");
+  expect(option?.style.getPropertyValue("background")).toBe("var(--hover)");
+  expect(option?.style.getPropertyValue("outline")).toBe("");
+  document.body.innerHTML =
+    '<ul class="app-select-items"><li role="option" aria-selected="true">Selected</li></ul>';
+  expect(getComputedStyle(document.querySelector('[role="option"]')!).backgroundColor).toBe(
+    "rgba(0, 0, 0, 0)",
+  );
 });
 
 it("keeps every VCS status readable on editor and file tree backgrounds", () => {
