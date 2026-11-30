@@ -148,6 +148,19 @@
   background-color: transparent;
 }
 
+.terminal-view .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  border: 2px solid transparent;
+  border-inline-width: 4px;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: var(--scrollbar-thumb);
+}
+
+.terminal-view .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.terminal-view .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
 .terminal-empty {
   position: absolute;
   inset: 0;

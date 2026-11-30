@@ -8,7 +8,7 @@ export function useAutoHideScrollbars() {
       window.clearTimeout(timers.get(element));
       // Writing an inherited custom property invalidates the whole subtree; skip repeats per scroll event.
       if (!element.style.getPropertyValue("--gaze-scrollbar-thumb"))
-        element.style.setProperty("--gaze-scrollbar-thumb", "var(--text-faint)");
+        element.style.setProperty("--gaze-scrollbar-thumb", "var(--scrollbar-thumb)");
       timers.set(
         element,
         window.setTimeout(() => {

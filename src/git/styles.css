@@ -1151,10 +1151,6 @@
   display: grid;
   grid-template-rows: 37px minmax(0, 1fr);
 }
-.gaze-git-workspace .history-pane > .object-list::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
 .gaze-git-workspace .history-title {
   justify-content: flex-start;
   gap: 8px;
